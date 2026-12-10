@@ -1,5 +1,5 @@
 import { z } from 'zod'
-import { safeUrl, type Widget } from './data'
+import { safeUrl, widgetTypes, type Widget } from './data'
 
 export type WidgetField =
   'title' | 'ctaLabel' | 'ctaUrl' | 'table' | 'jsonColumn' | 'label' | 'value'
@@ -10,7 +10,7 @@ const widgetSchema = z
     title: z.string().trim().min(1, 'Enter a header for this widget.'),
     ctaLabel: z.string(),
     ctaUrl: z.string(),
-    type: z.enum(['text', 'bar', 'line', 'pie']),
+    type: z.enum(widgetTypes),
     source: z.object({
       table: z.string(),
       jsonColumn: z.string(),
@@ -36,13 +36,13 @@ const widgetSchema = z
         context.addIssue({
           code: 'custom',
           path: ['source', 'label'],
-          message: 'Choose a label field.',
+          message: widget.type === 'scatter' ? 'Choose an X-axis field.' : 'Choose a label field.',
         })
       if (!widget.source.value)
         context.addIssue({
           code: 'custom',
           path: ['source', 'value'],
-          message: 'Choose a numeric value field.',
+          message: widget.type === 'scatter' ? 'Choose a Y-axis field.' : 'Choose a numeric value field.',
         })
     }
   })

@@ -148,6 +148,7 @@ export default function WidgetStudio({ userId, email, onExit, signOutPending }: 
   const [editorRevision, setEditorRevision] = useState(0)
   const [columns, setColumns] = useState<Column[]>([])
   const [selected, setSelected] = useState('')
+  const [scrollRequest, setScrollRequest] = useState<{ widgetId: string } | null>(null)
   const [pendingAction, setPendingAction] = useState<
     'save' | 'publish' | 'unpublish' | 'delete' | null
   >(null)
@@ -335,6 +336,7 @@ export default function WidgetStudio({ userId, email, onExit, signOutPending }: 
     updatePageParam(pages.some((item) => item.id === next.id) ? next.id : null)
     setPage(next)
     setSelected('')
+    setScrollRequest(null)
     setDirty(false)
     setValidationTarget(null)
     setWidgetRequestError(null)
@@ -355,6 +357,7 @@ export default function WidgetStudio({ userId, email, onExit, signOutPending }: 
     widget.y = page.content.widgets.reduce((bottom, item) => Math.max(bottom, item.y + item.h), 0)
     setWidgets([...page.content.widgets, widget])
     setSelected(widget.id)
+    setScrollRequest({ widgetId: widget.id })
   }
   function moveWidgets(layout: Layout) {
     if (!page) return
@@ -885,6 +888,7 @@ export default function WidgetStudio({ userId, email, onExit, signOutPending }: 
                         widgets={page.content.widgets}
                         editing
                         selected={selected}
+                        scrollRequest={scrollRequest}
                         changedWidgets={changedWidgets}
                         onReset={(id) =>
                           openConfirmation({
@@ -934,6 +938,7 @@ export default function WidgetStudio({ userId, email, onExit, signOutPending }: 
                           widgetRequestError?.id === widget.id ? widgetRequestError.errors : {}
                         }
                         onChange={(update) => updateWidget(widget.id, update)}
+                        onShowWidget={() => setScrollRequest({ widgetId: widget.id })}
                         onClose={() => setSelected('')}
                       />
                       <div

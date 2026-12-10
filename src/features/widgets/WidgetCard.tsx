@@ -1,4 +1,6 @@
 import {
+  Area,
+  AreaChart,
   Bar,
   BarChart,
   CartesianGrid,
@@ -7,21 +9,31 @@ import {
   LineChart,
   Pie,
   PieChart,
+  PolarAngleAxis,
+  PolarRadiusAxis,
+  RadialBar,
+  RadialBarChart,
   ResponsiveContainer,
+  Scatter,
+  ScatterChart,
   Tooltip,
   XAxis,
   YAxis,
 } from 'recharts'
 import { ArrowUpRight } from 'lucide-react'
-import { Fragment, memo, type ReactNode } from 'react'
+import { Fragment, memo, useId, useMemo, useState, type MouseEvent, type ReactNode } from 'react'
 import type { JSONContent } from '@tiptap/react'
-import { safeUrl, type Widget } from './data'
+import { safeUrl, type ChartPoint, type Widget } from './data'
 import { imageAttributes, textColor, widgetDocument } from './richText'
 import { WidgetImage } from './WidgetImage'
 
 const colors = ['#5a67e8', '#3bb8a4', '#f1b668', '#e37d8e', '#82a8e8', '#ad89da']
+const chartMargin = { left: -25, top: 8, right: 6 }
+const chartTick = { fill: '#66748a', fontSize: 10 }
+const tooltipStyle = { border: '1px solid #e4e8f0', borderRadius: 8, fontSize: 12 }
 
 export const WidgetCard = memo(function WidgetCard({ widget }: { widget: Widget }) {
+  const areaGradient = useId()
   const href = widget.ctaUrl ? safeUrl(widget.ctaUrl) : undefined
   return (
     <div className="ws-card-content">
@@ -38,38 +50,7 @@ export const WidgetCard = memo(function WidgetCard({ widget }: { widget: Widget 
           <div className="ws-chart">
             {widget.points.length ? (
               <ResponsiveContainer width="100%" height="100%">
-                {widget.type === 'bar' ? (
-                  <BarChart data={widget.points} margin={{ left: -25, top: 8, right: 6 }}>
-                    <CartesianGrid stroke="#eef1f6" vertical={false} />
-                    <XAxis dataKey="label" tick={{ fontSize: 10 }} tickLine={false} />
-                    <YAxis tick={{ fontSize: 10 }} tickLine={false} />
-                    <Tooltip />
-                    <Bar dataKey="value" fill="#636ee8" radius={[5, 5, 0, 0]} />
-                  </BarChart>
-                ) : widget.type === 'line' ? (
-                  <LineChart data={widget.points} margin={{ left: -25, top: 8, right: 6 }}>
-                    <CartesianGrid stroke="#eef1f6" vertical={false} />
-                    <XAxis dataKey="label" tick={{ fontSize: 10 }} tickLine={false} />
-                    <YAxis tick={{ fontSize: 10 }} tickLine={false} />
-                    <Tooltip />
-                    <Line dataKey="value" stroke="#636ee8" strokeWidth={2} dot={{ r: 3 }} />
-                  </LineChart>
-                ) : (
-                  <PieChart>
-                    <Pie
-                      data={widget.points}
-                      dataKey="value"
-                      nameKey="label"
-                      innerRadius="48%"
-                      outerRadius="80%"
-                    >
-                      {widget.points.map((point, i) => (
-                        <Cell key={`${point.label}-${i}`} fill={colors[i % colors.length]} />
-                      ))}
-                    </Pie>
-                    <Tooltip />
-                  </PieChart>
-                )}
+                {renderChart(widget, areaGradient)}
               </ResponsiveContainer>
             ) : (
               <div className="ws-chart-empty">Choose a data source to preview your chart.</div>
@@ -88,6 +69,152 @@ export const WidgetCard = memo(function WidgetCard({ widget }: { widget: Widget 
     </div>
   )
 })
+
+function renderChart({ type, points }: Widget, areaGradient: string) {
+  switch (type) {
+    case 'bar':
+      return (
+        <BarChart data={points} margin={chartMargin}>
+          <CartesianGrid stroke="#eef1f6" vertical={false} />
+          <XAxis dataKey="label" tick={{ fontSize: 10 }} tickLine={false} />
+          <YAxis tick={{ fontSize: 10 }} tickLine={false} />
+          <Tooltip />
+          <Bar dataKey="value" fill="#636ee8" radius={[5, 5, 0, 0]} />
+        </BarChart>
+      )
+    case 'line':
+      return (
+        <LineChart data={points} margin={chartMargin}>
+          <CartesianGrid stroke="#eef1f6" vertical={false} />
+          <XAxis dataKey="label" tick={{ fontSize: 10 }} tickLine={false} />
+          <YAxis tick={{ fontSize: 10 }} tickLine={false} />
+          <Tooltip />
+          <Line dataKey="value" stroke="#636ee8" strokeWidth={2} dot={{ r: 3 }} />
+        </LineChart>
+      )
+    case 'area':
+      return (
+        <AreaChart data={points} margin={chartMargin}>
+          <defs>
+            <linearGradient id={areaGradient} x1="0" x2="0" y1="0" y2="1">
+              <stop offset="0%" stopColor="#636ee8" stopOpacity={0.3} />
+              <stop offset="100%" stopColor="#636ee8" stopOpacity={0.04} />
+            </linearGradient>
+          </defs>
+          <CartesianGrid stroke="#eef1f6" vertical={false} />
+          <XAxis dataKey="label" tick={chartTick} tickLine={false} axisLine={false} />
+          <YAxis tick={chartTick} tickLine={false} axisLine={false} />
+          <Tooltip contentStyle={tooltipStyle} />
+          <Area
+            type="monotone"
+            dataKey="value"
+            stroke="#636ee8"
+            strokeWidth={2}
+            fill={`url(#${areaGradient})`}
+            fillOpacity={1}
+          />
+        </AreaChart>
+      )
+    case 'pie':
+      return (
+        <PieChart>
+          <Pie data={points} dataKey="value" nameKey="label" innerRadius="48%" outerRadius="80%">
+            {points.map((point, i) => (
+              <Cell key={`${point.label}-${i}`} fill={colors[i % colors.length]} />
+            ))}
+          </Pie>
+          <Tooltip />
+        </PieChart>
+      )
+    case 'radial':
+      return <RadialWidgetChart points={points} />
+    case 'scatter':
+      return (
+        <ScatterChart margin={{ left: -16, top: 10, right: 16, bottom: 4 }}>
+          <CartesianGrid stroke="#eef1f6" strokeDasharray="3 3" />
+          <XAxis
+            type="number"
+            dataKey="label"
+            name="X"
+            domain={['auto', 'auto']}
+            tick={chartTick}
+            tickLine={false}
+          />
+          <YAxis
+            type="number"
+            dataKey="value"
+            name="Y"
+            domain={['auto', 'auto']}
+            tick={chartTick}
+            tickLine={false}
+          />
+          <Tooltip contentStyle={tooltipStyle} cursor={{ strokeDasharray: '4 3' }} />
+          <Scatter data={points} fill="#636ee8" fillOpacity={0.8} stroke="#fff" />
+        </ScatterChart>
+      )
+    default:
+      return null
+  }
+}
+
+function tooltipOffset(pointer: number, chartSize: number, tooltipSize: number) {
+  const gap = 10
+  return pointer + gap + tooltipSize <= chartSize
+    ? pointer + gap
+    : Math.max(0, pointer - gap - tooltipSize)
+}
+
+function RadialWidgetChart({ points }: { points: ChartPoint[] }) {
+  const [position, setPosition] = useState<{ x: number; y: number }>()
+  const data = useMemo(
+    () => points.map((point, index) => ({ ...point, fill: colors[index % colors.length] })),
+    [points],
+  )
+
+  function followPointer(_state: unknown, event: MouseEvent<SVGGraphicsElement>) {
+    const chart = event.currentTarget
+    const bounds = chart.getBoundingClientRect()
+    const { clientWidth, clientHeight } = chart
+    if (!bounds.width || !bounds.height) return
+
+    const tooltip = chart.querySelector<HTMLElement>('.recharts-tooltip-wrapper')
+    const x = ((event.clientX - bounds.left) * clientWidth) / bounds.width
+    const y = ((event.clientY - bounds.top) * clientHeight) / bounds.height
+    setPosition({
+      x: tooltipOffset(x, clientWidth, tooltip?.offsetWidth ?? 0),
+      y: tooltipOffset(y, clientHeight, tooltip?.offsetHeight ?? 0),
+    })
+  }
+
+  return (
+    <RadialBarChart
+      data={data}
+      innerRadius="30%"
+      outerRadius="92%"
+      startAngle={210}
+      endAngle={-30}
+      onMouseEnter={followPointer}
+      onMouseMove={followPointer}
+      onMouseLeave={() => setPosition(undefined)}
+    >
+      <PolarAngleAxis type="number" domain={[0, 'auto']} tick={false} axisLine={false} />
+      <PolarRadiusAxis dataKey="label" type="category" tick={false} axisLine={false} />
+      <RadialBar dataKey="value" cornerRadius={6} background={{ fill: '#eef1f6' }} />
+      {/* Radial bars omit the anchor coordinate Recharts needs to position the tooltip. */}
+      <Tooltip
+        shared={false}
+        isAnimationActive={false}
+        contentStyle={tooltipStyle}
+        wrapperStyle={
+          position
+            ? { transform: `translate(${position.x}px, ${position.y}px)` }
+            : { left: '50%', top: '50%', transform: 'translate(-50%, -50%)' }
+        }
+        formatter={(value, _name, item) => [value, String(item.payload?.label ?? 'Value')]}
+      />
+    </RadialBarChart>
+  )
+}
 
 function renderTextNode(node: JSONContent): ReactNode {
   if (node?.type === 'text') {

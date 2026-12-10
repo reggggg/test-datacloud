@@ -863,12 +863,12 @@
 .ws-content-types {
   display: flex;
   flex-wrap: wrap;
-  gap: 8px;
+  gap: 5px;
 }
 
 .ws-content-types .ws-content-type {
-  width: 48px;
-  height: 48px;
+  width: 44px;
+  height: 44px;
   min-height: 0;
   flex: none;
   border-color: #e4e8f0;

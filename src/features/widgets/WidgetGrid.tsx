@@ -30,6 +30,7 @@ export function WidgetGrid({
   widgets,
   editing,
   selected,
+  scrollRequest,
   onSelect,
   onDelete,
   onReset,
@@ -39,6 +40,7 @@ export function WidgetGrid({
   widgets: Widget[]
   editing?: boolean
   selected?: string
+  scrollRequest?: { widgetId: string } | null
   onSelect?: (id: string) => void
   onDelete?: (id: string) => void
   onReset?: (id: string) => void
@@ -49,6 +51,18 @@ export function WidgetGrid({
   const drag = useRef<Drag | null>(null)
   const [dragLayout, setDragLayout] = useState<Layout | null>(null)
   const resizing = useRef<string | null>(null)
+  useEffect(() => {
+    if (!mounted || !scrollRequest) return
+    const frame = requestAnimationFrame(() => {
+      const behavior = window.matchMedia('(prefers-reduced-motion: reduce)').matches
+        ? 'auto'
+        : 'smooth'
+      document
+        .getElementById(`ws-widget-${scrollRequest.widgetId}`)
+        ?.scrollIntoView({ behavior, block: 'center', inline: 'nearest' })
+    })
+    return () => cancelAnimationFrame(frame)
+  }, [mounted, scrollRequest])
   useEffect(
     () => () => {
       if (drag.current?.timer) clearTimeout(drag.current.timer)

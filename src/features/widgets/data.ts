@@ -3,7 +3,8 @@ import { demo, supabase } from '../../lib/supabase'
 import { uploadPendingWidgetImages, type WidgetImage } from './images'
 import { imageReferences, widgetDocument } from './richText'
 
-export type ChartPoint = { label: string; value: number }
+export const widgetTypes = ['text', 'bar', 'line', 'area', 'pie', 'radial', 'scatter'] as const
+export type ChartPoint = { label: string | number; value: number }
 export type Source = { table: string; jsonColumn: string; label: string; value: string }
 export type Widget = {
   id: string
@@ -13,7 +14,7 @@ export type Widget = {
   images?: WidgetImage[]
   ctaLabel: string
   ctaUrl: string
-  type: 'text' | 'bar' | 'line' | 'pie'
+  type: (typeof widgetTypes)[number]
   source: Source
   points: ChartPoint[]
   x: number
@@ -37,7 +38,7 @@ export type Column = { table_name: string; column_name: string; data_type: strin
 
 export class ChartDataError extends Error {
   constructor(
-    public field: 'table' | 'jsonColumn' | 'value',
+    public field: 'table' | 'jsonColumn' | 'label' | 'value',
     message: string,
   ) {
     super(message)
@@ -84,6 +85,7 @@ export async function sourceColumns(signal?: AbortSignal): Promise<Column[]> {
   if (demo)
     return [
       { table_name: 'sample_data', column_name: 'month', data_type: 'text' },
+      { table_name: 'sample_data', column_name: 'month_number', data_type: 'integer' },
       { table_name: 'sample_data', column_name: 'value', data_type: 'numeric' },
       { table_name: 'sample_data', column_name: 'series', data_type: 'jsonb' },
     ]
@@ -100,15 +102,16 @@ export async function sourceRows(source: Source): Promise<Record<string, unknown
   let rows: Record<string, unknown>[]
   if (demo && source.table === 'sample_data') {
     const sample = [
-      { month: 'Jan', value: 24 },
-      { month: 'Feb', value: 38 },
-      { month: 'Mar', value: 31 },
-      { month: 'Apr', value: 52 },
+      { month: 'Jan', month_number: 1, value: 24 },
+      { month: 'Feb', month_number: 2, value: 38 },
+      { month: 'Mar', month_number: 3, value: 31 },
+      { month: 'Apr', month_number: 4, value: 52 },
     ]
     rows = source.jsonColumn ? [{ series: sample }] : sample
   } else {
     if (!supabase) return []
-    const selected = source.jsonColumn || [source.label, source.value].filter(Boolean).join(',')
+    const selected =
+      source.jsonColumn || [...new Set([source.label, source.value].filter(Boolean))].join(',')
     if (!selected) return []
     const { data, error } = await supabase.from(source.table).select(selected).limit(200)
     if (error) throw error
@@ -125,20 +128,51 @@ export async function sourceRows(source: Source): Promise<Record<string, unknown
   }) as Record<string, unknown>[]
 }
 
-export async function loadPoints(source: Source): Promise<ChartPoint[]> {
-  if (!source.table || !source.label || !source.value)
-    throw new Error('Choose a table, label, and value for each chart.')
+export function chartNumber(value: unknown): number {
+  if (typeof value === 'number') return value
+  if (typeof value === 'string' && value.trim()) return Number(value)
+  return NaN
+}
+
+export async function loadPoints({
+  source,
+  type,
+}: Pick<Widget, 'source' | 'type'>): Promise<ChartPoint[]> {
+  if (type === 'text') return []
+  if (!source.table) throw new ChartDataError('table', 'Choose a table.')
+  if (!source.label)
+    throw new ChartDataError(
+      'label',
+      type === 'scatter' ? 'Choose an X-axis field.' : 'Choose a label field.',
+    )
+  if (!source.value)
+    throw new ChartDataError(
+      'value',
+      type === 'scatter' ? 'Choose a Y-axis field.' : 'Choose a numeric value field.',
+    )
+
   const rows = await sourceRows(source)
   const points = rows.flatMap((row) => {
-    const raw = row[source.value]
-    const number =
-      typeof raw === 'number' ? raw : typeof raw === 'string' && raw.trim() ? Number(raw) : NaN
-    return row[source.label] != null && Number.isFinite(number)
-      ? [{ label: String(row[source.label]), value: number }]
-      : []
+    const rawLabel = row[source.label]
+    const value = chartNumber(row[source.value])
+    if (rawLabel == null || !Number.isFinite(value)) return []
+    const label = type === 'scatter' ? chartNumber(rawLabel) : String(rawLabel)
+    return typeof label === 'number' && !Number.isFinite(label) ? [] : [{ label, value }]
   })
-  if (!points.length)
+  if (!points.length) {
+    if (type === 'scatter') {
+      if (!rows.some((row) => Number.isFinite(chartNumber(row[source.label]))))
+        throw new ChartDataError('label', 'The selected X-axis field has no numeric values.')
+      throw new ChartDataError('value', 'No rows have numeric values for both axes.')
+    }
     throw new ChartDataError('value', 'The selected data has no numeric values to chart.')
+  }
+  if ((type === 'pie' || type === 'radial') && points.some((point) => point.value < 0)) {
+    throw new ChartDataError(
+      'value',
+      `${type === 'pie' ? 'Pie' : 'Radial'} charts require non-negative values.`,
+    )
+  }
   return points
 }
 
@@ -230,9 +264,7 @@ export async function publishPage(page: Page, userId?: string): Promise<string> 
     page.content.widgets.map(async (widget) => {
       let points: ChartPoint[]
       try {
-        points = widget.type === 'text' ? [] : await loadPoints(widget.source)
-        if (widget.type === 'pie' && points.some((point) => point.value < 0))
-          throw new ChartDataError('value', 'Pie charts require non-negative values.')
+        points = await loadPoints(widget)
       } catch (failure) {
         if (failure instanceof ChartDataError)
           throw new WidgetDataError(widget.id, failure.field, failure.message)

@@ -1,6 +1,9 @@
 import { lazy, Suspense, useEffect, useEffectEvent, useRef, useState } from 'react'
 import {
   BarChart3,
+  ChartArea,
+  ChartScatter,
+  CircleGauge,
   FileText,
   LineChart,
   LocateFixed,
@@ -28,7 +31,7 @@ import {
 } from '../../components/ui/tooltip'
 import { errorMessage } from '../../lib/errors'
 import { LoadingStatus } from '../../components/LoadingStatus'
-import { ChartDataError, loadPoints, sourceRows, type Column, type Widget } from './data'
+import { ChartDataError, chartNumber, loadPoints, sourceRows, type Column, type Widget } from './data'
 import { validateWidget, type WidgetErrors, type WidgetField } from './validation'
 
 const WidgetTextEditor = lazy(() => import('./WidgetTextEditor'))
@@ -37,8 +40,21 @@ const contentTypes = [
   { value: 'text', label: 'Text', icon: FileText },
   { value: 'bar', label: 'Bar chart', icon: BarChart3 },
   { value: 'line', label: 'Line chart', icon: LineChart },
+  { value: 'area', label: 'Area chart', icon: ChartArea },
   { value: 'pie', label: 'Pie chart', icon: PieChart },
+  { value: 'radial', label: 'Radial bar chart', icon: CircleGauge },
+  { value: 'scatter', label: 'Scatter plot', icon: ChartScatter },
 ] as const
+
+const numericColumnTypes = [
+  'smallint',
+  'integer',
+  'bigint',
+  'decimal',
+  'numeric',
+  'real',
+  'double precision',
+]
 
 export function WidgetEditor({
   widget,
@@ -51,6 +67,7 @@ export function WidgetEditor({
   validationRevision,
   externalErrors,
   onChange,
+  onShowWidget,
   onClose,
 }: {
   widget: Widget
@@ -63,9 +80,13 @@ export function WidgetEditor({
   validationRevision: number
   externalErrors: WidgetErrors
   onChange: (update: Widget | ((current: Widget) => Widget)) => void
+  onShowWidget: () => void
   onClose: () => void
 }) {
-  const [jsonKeys, setJsonKeys] = useState<string[]>([])
+  const [jsonFields, setJsonFields] = useState<{ all: string[]; numeric: string[] }>({
+    all: [],
+    numeric: [],
+  })
   const [touched, setTouched] = useState<Partial<Record<WidgetField, boolean>>>({})
   const [requestErrors, setRequestErrors] = useState<WidgetErrors>({})
   const [loading, setLoading] = useState(false)
@@ -91,11 +112,18 @@ export function WidgetEditor({
   const tables = [...new Set(columns.map((column) => column.table_name))]
   const tableColumns = columns.filter((column) => column.table_name === widget.source.table)
   const jsonColumns = tableColumns.filter((column) => ['json', 'jsonb'].includes(column.data_type))
-  const fields = widget.source.jsonColumn
-    ? jsonKeys
+  const allFields = widget.source.jsonColumn
+    ? jsonFields.all
     : tableColumns
         .filter((column) => !['json', 'jsonb'].includes(column.data_type))
         .map((column) => column.column_name)
+  const numericFields = widget.source.jsonColumn
+    ? jsonFields.numeric
+    : tableColumns
+        .filter((column) => numericColumnTypes.includes(column.data_type))
+        .map((column) => column.column_name)
+  const isScatter = widget.type === 'scatter'
+  const fields = isScatter ? numericFields : allFields
   const showValidationTab = useEffectEvent(() => {
     const firstError =
       externalErrorField ||
@@ -115,11 +143,20 @@ export function WidgetEditor({
   const { table, jsonColumn } = widget.source
   useEffect(() => {
     let active = true
-    setJsonKeys([])
+    setJsonFields({ all: [], numeric: [] })
     if (!table || !jsonColumn) return
     sourceRows({ table, jsonColumn, label: '', value: '' })
       .then((rows) => {
-        if (active) setJsonKeys([...new Set(rows.flatMap((row) => Object.keys(row)))])
+        if (!active) return
+        const entries = rows.flatMap((row) => Object.entries(row))
+        setJsonFields({
+          all: [...new Set(entries.map(([key]) => key))],
+          numeric: [
+            ...new Set(
+              entries.filter(([, value]) => Number.isFinite(chartNumber(value))).map(([key]) => key),
+            ),
+          ],
+        })
       })
       .catch((failure) => {
         if (active)
@@ -134,16 +171,36 @@ export function WidgetEditor({
     setRequestErrors({})
     onChange({ ...widget, source: { ...widget.source, ...values }, points: [] })
   }
+  function changeType(type: Widget['type']) {
+    if (widget.type === type) return
+    setRequestErrors({})
+    const source = widget.source
+    onChange({
+      ...widget,
+      type,
+      points: [],
+      source:
+        type === 'scatter'
+          ? {
+              ...source,
+              label: numericFields.includes(source.label) ? source.label : '',
+              value: numericFields.includes(source.value) ? source.value : '',
+            }
+          : source,
+    })
+  }
   async function preview() {
     touch('table', 'label', 'value')
     setRequestErrors({})
     if (validationErrors.table || validationErrors.label || validationErrors.value) return
     setLoading(true)
     try {
-      const points = await loadPoints(widget.source)
-      if (widget.type === 'pie' && points.some((point) => point.value < 0))
-        throw new ChartDataError('value', 'Pie charts require non-negative values.')
-      onChange({ ...widget, points })
+      const points = await loadPoints(widget)
+      onChange((current) =>
+        current.type === widget.type && current.source === widget.source
+          ? { ...current, points }
+          : current,
+      )
     } catch (failure) {
       setRequestErrors({
         [failure instanceof ChartDataError ? failure.field : 'table']: errorMessage(
@@ -155,21 +212,13 @@ export function WidgetEditor({
       setLoading(false)
     }
   }
-  function showWidget() {
-    const behavior = window.matchMedia('(prefers-reduced-motion: reduce)').matches
-      ? 'auto'
-      : 'smooth'
-    document
-      .getElementById(`ws-widget-${widget.id}`)
-      ?.scrollIntoView({ behavior, block: 'center', inline: 'nearest' })
-  }
   return (
     <aside ref={editorRef} className="ws-editor" aria-label="Widget settings">
       <div className="ws-editor-head">
         <div>
           <span>WIDGET SETTINGS</span>
           <h2>{widget.title.trim() || 'Untitled widget'}</h2>
-          <Button variant="ghost" className="ws-show-widget" onClick={showWidget}>
+          <Button variant="ghost" className="ws-show-widget" onClick={onShowWidget}>
             <LocateFixed size={14} />
             Show widget
           </Button>
@@ -230,10 +279,8 @@ export function WidgetEditor({
                         className="ws-content-type"
                         aria-label={label}
                         aria-pressed={widget.type === value}
-                        onClick={() => {
-                          if (widget.type !== value)
-                            onChange({ ...widget, type: value, points: [] })
-                        }}
+                        disabled={loading}
+                        onClick={() => changeType(value)}
                       >
                         <Icon size={19} />
                       </Button>
@@ -276,7 +323,7 @@ export function WidgetEditor({
                 <label htmlFor="ws-source-table">Supabase table</label>
                 <Select
                   value={widget.source.table}
-                  disabled={sourcesLoading}
+                  disabled={sourcesLoading || loading}
                   onValueChange={(value) =>
                     updateSource({ table: value, jsonColumn: '', label: '', value: '' })
                   }
@@ -309,6 +356,7 @@ export function WidgetEditor({
                   <>
                     <label htmlFor="ws-source-format">Data format</label>
                     <Select
+                      disabled={loading}
                       value={
                         widget.source.jsonColumn ? `json:${widget.source.jsonColumn}` : 'columns'
                       }
@@ -337,9 +385,12 @@ export function WidgetEditor({
                       </SelectContent>
                     </Select>
                     <FieldError id="ws-format-error" message={fieldError('jsonColumn')} />
-                    <label htmlFor="ws-source-label">Label field</label>
+                    <label htmlFor="ws-source-label">
+                      {isScatter ? 'X-axis field' : 'Label field'}
+                    </label>
                     <Select
                       value={widget.source.label}
+                      disabled={loading}
                       onValueChange={(value) => updateSource({ label: value })}
                     >
                       <SelectTrigger
@@ -348,7 +399,9 @@ export function WidgetEditor({
                         aria-invalid={Boolean(fieldError('label'))}
                         aria-describedby={fieldError('label') ? 'ws-label-error' : undefined}
                       >
-                        <SelectValue placeholder="Select field" />
+                        <SelectValue
+                          placeholder={isScatter ? 'Select numeric field' : 'Select field'}
+                        />
                       </SelectTrigger>
                       <SelectContent className="ws-settings-select">
                         {fields.map((field) => (
@@ -359,9 +412,12 @@ export function WidgetEditor({
                       </SelectContent>
                     </Select>
                     <FieldError id="ws-label-error" message={fieldError('label')} />
-                    <label htmlFor="ws-source-value">Value field</label>
+                    <label htmlFor="ws-source-value">
+                      {isScatter ? 'Y-axis field' : 'Value field'}
+                    </label>
                     <Select
                       value={widget.source.value}
+                      disabled={loading}
                       onValueChange={(value) => updateSource({ value })}
                     >
                       <SelectTrigger
