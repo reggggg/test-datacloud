@@ -1,6 +1,12 @@
+# Dependencies and build output
 node_modules/
 dist/
+coverage/
+*.tsbuildinfo
+
+# Local files and secrets
+.DS_Store
+*.log
 *.local
-.env
 .env.*
 !.env.example

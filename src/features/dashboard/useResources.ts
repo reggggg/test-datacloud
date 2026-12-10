@@ -15,15 +15,21 @@ export function useResources() {
     const controller = new AbortController()
     setLoading(true)
     setLoadError('')
-    getResources(controller.signal).then(data => {
-      if (!controller.signal.aborted) setResources(data)
-    }).catch(error => {
-      if (!controller.signal.aborted) setLoadError(errorMessage(error, 'Cloud resources could not be loaded.'))
-    }).finally(() => { if (!controller.signal.aborted) setLoading(false) })
+    getResources(controller.signal)
+      .then((data) => {
+        if (!controller.signal.aborted) setResources(data)
+      })
+      .catch((error) => {
+        if (!controller.signal.aborted)
+          setLoadError(errorMessage(error, 'Cloud resources could not be loaded.'))
+      })
+      .finally(() => {
+        if (!controller.signal.aborted) setLoading(false)
+      })
     return () => controller.abort()
   }, [attempt])
 
-  const reload = () => setAttempt(value => value + 1)
+  const reload = () => setAttempt((value) => value + 1)
   return { resources, loading, loadError, reload }
 }
 
@@ -36,10 +42,12 @@ async function getResources(signal: AbortSignal): Promise<Resource[]> {
   let includeCreatedAt = true
   let total = Infinity
   function readPage(from: number) {
-    const query = client.from('cloud_sample_resources').select(
-      includeCreatedAt ? `${columns},created_at` : columns,
-      from === 0 ? { count: 'exact' } : undefined,
-    )
+    const query = client
+      .from('cloud_sample_resources')
+      .select(
+        includeCreatedAt ? `${columns},created_at` : columns,
+        from === 0 ? { count: 'exact' } : undefined,
+      )
     if (includeCreatedAt) query.order('created_at', { ascending: false, nullsFirst: false })
     return query
       .order('resource_key')

@@ -36,7 +36,9 @@ export function useAuth() {
     const { auth } = supabase
     const callback = readAuthCallback()
     let active = true
-    const { data: { subscription } } = auth.onAuthStateChange((_event, next) => {
+    const {
+      data: { subscription },
+    } = auth.onAuthStateChange((_event, next) => {
       if (active) setSession(next)
     })
     async function restoreSession() {
@@ -48,19 +50,28 @@ export function useAuth() {
       } else if (initializationError || error) {
         setAuthError(`Couldn't complete sign-in. ${(initializationError ?? error)?.message}`)
       } else if (callback.code && !data.session) {
-        setAuthError('This sign-in link expired or was opened in a different browser. Start sign-in again from this tab.')
+        setAuthError(
+          'This sign-in link expired or was opened in a different browser. Start sign-in again from this tab.',
+        )
       } else if (callback.error || callback.errorCode) {
-        setAuthError('Google sign-in could not finish. Check the Google provider and redirect URL in Supabase.')
+        setAuthError(
+          'Google sign-in could not finish. Check the Google provider and redirect URL in Supabase.',
+        )
       }
     }
-    restoreSession().catch(error => {
-      if (active) setAuthError(errorMessage(error, 'The sign-in session could not be loaded.'))
-    }).finally(() => {
-      if (!active) return
-      if (callback.code || callback.error || callback.errorCode) clearAuthCallback()
-      setInitializing(false)
-    })
-    return () => { active = false; subscription.unsubscribe() }
+    restoreSession()
+      .catch((error) => {
+        if (active) setAuthError(errorMessage(error, 'The sign-in session could not be loaded.'))
+      })
+      .finally(() => {
+        if (!active) return
+        if (callback.code || callback.error || callback.errorCode) clearAuthCallback()
+        setInitializing(false)
+      })
+    return () => {
+      active = false
+      subscription.unsubscribe()
+    }
   }, [])
 
   useEffect(() => {
@@ -99,5 +110,14 @@ export function useAuth() {
     }
   }
 
-  return { session, initializing, authError, canSignIn: Boolean(supabase), signInPending, signOutPending, signIn, signOut }
+  return {
+    session,
+    initializing,
+    authError,
+    canSignIn: Boolean(supabase),
+    signInPending,
+    signOutPending,
+    signIn,
+    signOut,
+  }
 }

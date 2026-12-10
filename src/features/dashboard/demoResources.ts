@@ -7,10 +7,26 @@ const fixtures: [string, string, string, string, number, string, string][] = [
   ['s3-analytics-archive', 'Storage', 'Amazon S3', 'us-west-2', 385, 'Active', '2026-11-17'],
   ['cdn-global-edge', 'Networking', 'CloudFront', 'eu-west-1', 212, 'Active', '2026-11-12'],
   ['ec2-staging-worker', 'Compute', 'Amazon EC2', 'eu-west-1', 148, 'Stopped', '2026-11-07'],
-  ['rds-reporting-replica', 'Database', 'Amazon RDS', 'ap-southeast-1', 690, 'Active', '2026-10-27'],
+  [
+    'rds-reporting-replica',
+    'Database',
+    'Amazon RDS',
+    'ap-southeast-1',
+    690,
+    'Active',
+    '2026-10-27',
+  ],
   ['s3-ingestion-store', 'Storage', 'Amazon S3', 'us-east-1', 470, 'Active', '2026-10-21'],
   ['ec2-prod-web-02', 'Compute', 'Amazon EC2', 'us-west-2', 890, 'Active', '2026-10-13'],
-  ['lb-prod-public', 'Networking', 'Elastic Load Balancing', 'us-east-1', 300, 'Active', '2026-10-08'],
+  [
+    'lb-prod-public',
+    'Networking',
+    'Elastic Load Balancing',
+    'us-east-1',
+    300,
+    'Active',
+    '2026-10-08',
+  ],
   ['s3-backup-eu', 'Storage', 'Amazon S3', 'eu-west-1', 160, 'Active', '2026-09-26'],
   ['ec2-edge-workers', 'Compute', 'Amazon EC2', 'ap-southeast-1', 606, 'Active', '2026-09-14'],
   ['rds-events-primary', 'Database', 'Amazon RDS', 'eu-west-1', 530, 'Active', '2026-09-09'],
@@ -29,6 +45,13 @@ const fixtures: [string, string, string, string, number, string, string][] = [
 ]
 
 export const demoResources: Resource[] = fixtures.map(
-  ([resource_key, resource_type, service_name, region, monthly_cost, status, created_at]) =>
-    ({ resource_key, resource_type, service_name, region, monthly_cost, status, created_at }),
+  ([resource_key, resource_type, service_name, region, monthly_cost, status, created_at]) => ({
+    resource_key,
+    resource_type,
+    service_name,
+    region,
+    monthly_cost,
+    status,
+    created_at,
+  }),
 )
