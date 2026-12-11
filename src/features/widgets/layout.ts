@@ -1,5 +1,21 @@
 import type { Layout, LayoutItem } from 'react-grid-layout'
-import type { Widget } from './data'
+import type { Page, Widget } from './data'
+
+export const GRID_COLUMNS = 6
+const LEGACY_GRID_COLUMNS = 4
+
+export function normalizeGridContent(content: Page['content']): Page['content'] {
+  if (content.gridColumns === GRID_COLUMNS) return content
+  const scaleEdge = (edge: number) => Math.round((edge * GRID_COLUMNS) / LEGACY_GRID_COLUMNS)
+  return {
+    ...content,
+    gridColumns: GRID_COLUMNS,
+    widgets: content.widgets.map((widget) => {
+      const x = scaleEdge(widget.x)
+      return { ...widget, x, w: scaleEdge(widget.x + widget.w) - x }
+    }),
+  }
+}
 
 function overlap(a: LayoutItem, b: LayoutItem) {
   const width = Math.max(0, Math.min(a.x + a.w, b.x + b.w) - Math.max(a.x, b.x))
@@ -7,7 +23,31 @@ function overlap(a: LayoutItem, b: LayoutItem) {
   return width * height
 }
 
-export function dragCollision(dragged: LayoutItem, layout: Layout) {
+export function hitsLockedWidget(item: LayoutItem, layout: Layout) {
+  return layout.some((other) => other.i !== item.i && other.static && overlap(item, other) > 0)
+}
+
+type GridPoint = Pick<LayoutItem, 'x' | 'y'>
+
+export function containsGridPoint(item: LayoutItem, point: GridPoint) {
+  return (
+    point.x >= item.x && point.x < item.x + item.w && point.y >= item.y && point.y < item.y + item.h
+  )
+}
+
+export function dragCollision(dragged: LayoutItem, layout: Layout, pointer?: GridPoint) {
+  const shorter =
+    pointer &&
+    layout.find(
+      (item) => item.i !== dragged.i && item.h < dragged.h && containsGridPoint(item, pointer),
+    )
+  if (shorter) {
+    return {
+      colliding: true,
+      target: shorter.static || hitsLockedWidget(dragged, layout) ? null : shorter.i,
+    }
+  }
+
   const collisions = layout
     .filter((item) => item.i !== dragged.i)
     .map((item) => ({ item, area: overlap(dragged, item) }))
@@ -17,7 +57,9 @@ export function dragCollision(dragged: LayoutItem, layout: Layout) {
   return {
     colliding: Boolean(target),
     target:
-      target && target.area >= Math.min(dragged.w * dragged.h, target.item.w * target.item.h) / 2
+      target &&
+      !collisions.some(({ item }) => item.static) &&
+      target.area >= Math.min(dragged.w * dragged.h, target.item.w * target.item.h) / 2
         ? target.item.i
         : null,
   }
@@ -59,19 +101,21 @@ export function moveOrSwap(
   id: string,
   origin: { x: number; y: number },
   columns: number,
+  targetId?: string,
 ): Layout {
   const dragged = proposed.find((item) => item.i === id)
   const original = previous.find((item) => item.i === id)
-  if (!dragged || !original) return previous
-  if (dragged.x === original.x && dragged.y === original.y) return previous
-  const others = previous.filter((item) => item.i !== id)
-  const collision = dragCollision(dragged, previous)
-  if (!collision.colliding)
+  if (!dragged || !original || original.static) return previous
+  if (!targetId) {
+    if (dragged.x === original.x && dragged.y === original.y) return previous
+    if (dragCollision(dragged, previous).colliding) return previous
     return previous.map((item) => (item.i === id ? { ...item, x: dragged.x, y: dragged.y } : item))
-  const target = others.find((item) => item.i === collision.target)
-  if (!target) return previous
+  }
 
-  const remaining = others.filter((item) => item.i !== target.i)
+  const target = previous.find((item) => item.i === targetId)
+  if (!target || target.static || target.i === id) return previous
+
+  const remaining = previous.filter((item) => item.i !== id && item.i !== target.i)
   const destination = nearestFree(
     { ...original, x: Math.min(target.x, columns - original.w), y: target.y },
     remaining,
@@ -87,20 +131,23 @@ export function moveAwayFromResize(layout: Layout, id: string, columns: number):
   const resized = layout.find((item) => item.i === id)
   if (!resized) return layout
   const others = layout.filter((item) => item.i !== id)
-  const stationary = others.filter((item) => !overlap(item, resized))
+  const stationary = others.filter((item) => item.static || !overlap(item, resized))
   if (stationary.length === others.length) return layout
-  const displaced = others.filter((item) => overlap(item, resized))
+  const displaced = others.filter((item) => !item.static && overlap(item, resized))
   const placed = [resized, ...stationary]
   for (const item of displaced) placed.push(nearestFree(item, placed, columns))
   return layout.map((item) => placed.find((position) => position.i === item.i) ?? item)
 }
 
 export function restoreWidget(widgets: Widget[], saved: Widget): Widget[] {
+  const locked = widgets
+    .filter((widget) => widget.positionLocked && widget.id !== saved.id)
+    .map(widgetPosition)
   const layout = widgets.map((widget) => {
-    const position = widget.id === saved.id ? saved : widget
-    return { i: widget.id, x: position.x, y: position.y, w: position.w, h: position.h }
+    if (widget.id !== saved.id || widget.positionLocked) return widgetPosition(widget)
+    return nearestFree(widgetPosition(saved), locked, GRID_COLUMNS)
   })
-  const positions = moveAwayFromResize(layout, saved.id, 4)
+  const positions = moveAwayFromResize(layout, saved.id, GRID_COLUMNS)
   return widgets.map((widget) => {
     const position = positions.find((item) => item.i === widget.id)!
     const content = widget.id === saved.id ? saved : widget
@@ -108,30 +155,37 @@ export function restoreWidget(widgets: Widget[], saved: Widget): Widget[] {
   })
 }
 
-export function restoreWidgetPositions(widgets: Widget[], saved: Widget[]): Widget[] {
-  const savedById = new Map(saved.map((widget) => [widget.id, widget]))
-  const restored = widgets
-    .filter((widget) => savedById.has(widget.id))
-    .map((widget) => {
-      const position = savedById.get(widget.id)!
-      return { ...widget, x: position.x, y: position.y, w: position.w, h: position.h }
-    })
-  const placed: LayoutItem[] = restored.map((widget) => ({
+function widgetPosition(widget: Widget): LayoutItem {
+  return {
     i: widget.id,
     x: widget.x,
     y: widget.y,
     w: widget.w,
     h: widget.h,
-  }))
-  for (const widget of widgets.filter((item) => !savedById.has(item.id))) {
+    static: widget.positionLocked,
+  }
+}
+
+export function restoreWidgetPositions(widgets: Widget[], saved: Widget[]): Widget[] {
+  const savedById = new Map(saved.map((widget) => [widget.id, widget]))
+  const locked = widgets.filter((widget) => widget.positionLocked)
+  const placed = locked.map(widgetPosition)
+  const movable = widgets.filter((widget) => !widget.positionLocked)
+  const ordered = [
+    ...movable.filter((widget) => savedById.has(widget.id)),
+    ...movable.filter((widget) => !savedById.has(widget.id)),
+  ]
+  for (const widget of ordered) {
     const position = nearestFree(
-      { i: widget.id, x: widget.x, y: widget.y, w: widget.w, h: widget.h },
+      widgetPosition(savedById.get(widget.id) ?? widget),
       placed,
-      4,
+      GRID_COLUMNS,
     )
     placed.push(position)
-    restored.push({ ...widget, x: position.x, y: position.y })
   }
-  const byId = new Map(restored.map((widget) => [widget.id, widget]))
-  return widgets.map((widget) => byId.get(widget.id)!)
+  const byId = new Map(placed.map((position) => [position.i, position]))
+  return widgets.map((widget) => {
+    const position = byId.get(widget.id)!
+    return { ...widget, x: position.x, y: position.y, w: position.w, h: position.h }
+  })
 }

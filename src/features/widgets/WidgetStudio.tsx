@@ -1,4 +1,4 @@
-import { useEffect, useEffectEvent, useRef, useState, type CSSProperties } from 'react'
+import { useEffect, useEffectEvent, useMemo, useRef, useState, type CSSProperties } from 'react'
 import * as Popover from '@radix-ui/react-popover'
 import {
   Check,
@@ -6,6 +6,7 @@ import {
   CircleAlert,
   Copy,
   ExternalLink,
+  Eye,
   EyeOff,
   LayoutDashboard,
   LogOut,
@@ -40,8 +41,10 @@ import { demo, supabase } from '../../lib/supabase'
 import { routes } from '../../routes'
 import {
   deletePage,
+  duplicateDraft,
   listPages,
   newWidget,
+  publicationContent,
   publishPage,
   recordPublishedSnapshot,
   savePage,
@@ -52,9 +55,11 @@ import {
   type Widget,
 } from './data'
 import { validateWidget, type WidgetErrors } from './validation'
-import { restoreWidget, restoreWidgetPositions } from './layout'
+import { GRID_COLUMNS, restoreWidget, restoreWidgetPositions } from './layout'
 import { WidgetEditor } from './WidgetEditor'
 import { WidgetGrid } from './WidgetGrid'
+import { PublishChangesDialog } from './PublishChangesDialog'
+import { canonical } from './pageChanges'
 import { cleanupWidgetImages, PendingWidgetImages } from './images'
 import { CustomerPulseSidebar } from '../psychographics/CustomerPulseSidebar'
 import './widgets.css'
@@ -100,20 +105,14 @@ function PageDate({
   )
 }
 
-function newPage(): Page {
-  return { id: crypto.randomUUID(), title: 'Untitled page', content: { widgets: [] } }
-}
+const defaultPageTitle = 'Untitled page'
 
-function canonical(value: unknown): string {
-  if (Array.isArray(value)) return `[${value.map(canonical).join(',')}]`
-  if (value && typeof value === 'object') {
-    return `{${Object.entries(value)
-      .filter(([, item]) => item !== undefined)
-      .sort(([a], [b]) => a.localeCompare(b))
-      .map(([key, item]) => `${JSON.stringify(key)}:${canonical(item)}`)
-      .join(',')}}`
+function newPage(): Page {
+  return {
+    id: crypto.randomUUID(),
+    title: defaultPageTitle,
+    content: { gridColumns: GRID_COLUMNS, widgets: [] },
   }
-  return JSON.stringify(value) ?? 'null'
 }
 
 function settingsWidthLimit(handle: HTMLElement) {
@@ -150,13 +149,13 @@ export default function WidgetStudio({ userId, email, onExit, signOutPending }: 
   const [selected, setSelected] = useState('')
   const [scrollRequest, setScrollRequest] = useState<{ widgetId: string } | null>(null)
   const [pendingAction, setPendingAction] = useState<
-    'save' | 'publish' | 'unpublish' | 'delete' | null
+    'save' | 'publish' | 'unpublish' | 'delete' | 'duplicate' | null
   >(null)
   const busy = pendingAction !== null
   const [loading, setLoading] = useState(true)
-  const [dirty, setDirty] = useState(false)
   const [publication, setPublication] = useState<{ id: string; date?: string; error?: boolean }>()
   const [copied, setCopied] = useState(false)
+  const [previewOpen, setPreviewOpen] = useState(false)
   const [copying, setCopying] = useState(false)
   const [attempt, setAttempt] = useState(0)
   const [sourceAttempt, setSourceAttempt] = useState(0)
@@ -177,19 +176,32 @@ export default function WidgetStudio({ userId, email, onExit, signOutPending }: 
   const widget = page?.content.widgets.find((item) => item.id === selected)
   const pageId = page?.id
   const savedPage = pages.find((item) => item.id === pageId)
+  const dirty = useMemo(() => {
+    if (!page) return false
+    if (!savedPage) return page.title !== defaultPageTitle || page.content.widgets.length > 0
+    return (
+      page.title !== savedPage.title ||
+      (page.content !== savedPage.content &&
+        canonical(page.content) !== canonical(savedPage.content))
+    )
+  }, [page, savedPage])
   const pagePublication = publication?.id === pageId ? publication : undefined
   const publishedAt = pagePublication?.date ?? ''
   const published = Boolean(publishedAt)
   const publishedStatusError = pagePublication?.error
   const checkingPublication = !pagePublication && !demo
   const snapshot = savedPage?.published_snapshot
+  const hasMatchingSnapshot = Boolean(
+    snapshot && publishedAt && Date.parse(snapshot.published_at) === Date.parse(publishedAt),
+  )
   const needsRepublish =
     published &&
     savedPage &&
     (!snapshot ||
-      Date.parse(snapshot.published_at) !== Date.parse(publishedAt) ||
-      canonical({ title: savedPage.title, content: savedPage.content }) !==
-        canonical({ title: snapshot.title, content: snapshot.content }))
+      !hasMatchingSnapshot ||
+      (savedPage.title !== snapshot.title ||
+        canonical(publicationContent(savedPage.content)) !==
+          canonical(publicationContent(snapshot.content))))
   const publishLabel = needsRepublish ? 'Republish page' : 'Publish page'
   const savingDraft = pendingAction === 'save'
   const publishingPage = pendingAction === 'publish'
@@ -215,6 +227,7 @@ export default function WidgetStudio({ userId, email, onExit, signOutPending }: 
       const saved = savedPage.content.widgets.find((previous) => previous.id === item.id)
       return (
         saved &&
+        !item.positionLocked &&
         (item.x !== saved.x || item.y !== saved.y || item.w !== saved.w || item.h !== saved.h)
       )
     }),
@@ -299,10 +312,9 @@ export default function WidgetStudio({ userId, email, onExit, signOutPending }: 
   function change(next: Page) {
     draftRevision.current++
     setPage(next)
-    setDirty(true)
   }
   function setWidgets(widgets: Widget[]) {
-    if (page) change({ ...page, content: { widgets } })
+    if (page) change({ ...page, content: { ...page.content, widgets } })
   }
   function updateWidget(id: string, update: Widget | ((current: Widget) => Widget)) {
     draftRevision.current++
@@ -312,13 +324,13 @@ export default function WidgetStudio({ userId, email, onExit, signOutPending }: 
       return {
         ...current,
         content: {
+          ...current.content,
           widgets: current.content.widgets.map((item) =>
             item.id === id ? (typeof update === 'function' ? update(item) : update) : item,
           ),
         },
       }
     })
-    setDirty(true)
   }
   function openConfirmation(next: Confirmation, active = document.activeElement) {
     confirmationReturnFocus.current =
@@ -330,14 +342,13 @@ export default function WidgetStudio({ userId, email, onExit, signOutPending }: 
   function closeConfirmation() {
     setConfirmation((current) => current && { ...current, open: false })
   }
-  function changePage(next: Page) {
+  function changePage(next: Page, saved = pages.some((item) => item.id === next.id)) {
     draftRevision.current++
     pendingImages.clear()
-    updatePageParam(pages.some((item) => item.id === next.id) ? next.id : null)
+    updatePageParam(saved ? next.id : null)
     setPage(next)
     setSelected('')
     setScrollRequest(null)
-    setDirty(false)
     setValidationTarget(null)
     setWidgetRequestError(null)
   }
@@ -351,13 +362,44 @@ export default function WidgetStudio({ userId, email, onExit, signOutPending }: 
   function addPage() {
     selectPage(newPage())
   }
-  function addWidget() {
+  function appendWidget(widget: Widget) {
     if (!page) return
-    const widget = newWidget()
     widget.y = page.content.widgets.reduce((bottom, item) => Math.max(bottom, item.y + item.h), 0)
     setWidgets([...page.content.widgets, widget])
     setSelected(widget.id)
     setScrollRequest({ widgetId: widget.id })
+  }
+  function addWidget() {
+    appendWidget(newWidget())
+  }
+  function duplicateWidget(id: string) {
+    const original = page?.content.widgets.find((item) => item.id === id)
+    if (!original || busy) return
+    appendWidget({
+      ...structuredClone(original),
+      id: crypto.randomUUID(),
+      title: `${(original.title.trim() || 'Untitled widget').slice(0, 93)} (copy)`,
+      positionLocked: undefined,
+    })
+  }
+  async function duplicatePage() {
+    if (!page || busy) return
+    const revision = draftRevision.current
+    setPendingAction('duplicate')
+    try {
+      const copy = await duplicateDraft(page, userId, pendingImages)
+      const refreshed = await listPages().catch(() => [copy, ...pages])
+      setPages(refreshed)
+      const openCopy = !dirty && revision === draftRevision.current
+      if (openCopy) changePage(refreshed.find((item) => item.id === copy.id) ?? copy, true)
+      toast.success('Page duplicated', {
+        description: openCopy ? copy.title : `${copy.title} is in the page picker.`,
+      })
+    } catch (failure) {
+      toast.error(errorMessage(failure, 'Could not duplicate this page.'))
+    } finally {
+      setPendingAction(null)
+    }
   }
   function moveWidgets(layout: Layout) {
     if (!page) return
@@ -372,20 +414,18 @@ export default function WidgetStudio({ userId, email, onExit, signOutPending }: 
     )
   }
   async function save() {
-    if (!page || busy) return
-    const revision = draftRevision.current
+    if (!page || busy || !dirty) return
     setPendingAction('save')
     try {
       await savePage(page, userId, pendingImages)
       updatePageParam(page.id)
       setPages(await listPages())
-      if (revision === draftRevision.current) setDirty(false)
       try {
         if (userId && !demo) await cleanupWidgetImages(userId, page.id)
         toast.success('Draft saved')
       } catch {
         toast.warning('Draft saved', {
-          description: 'Unused images could not be removed. Save again to retry.',
+          description: 'Unused images could not be removed.',
         })
       }
     } catch (failure) {
@@ -396,17 +436,20 @@ export default function WidgetStudio({ userId, email, onExit, signOutPending }: 
   }
   function requestPublish() {
     if (!page) return
-    if (!page.content.widgets.length) {
-      toast.error('Add at least one widget before publishing.')
+    const { widgets } = publicationContent(page.content)
+    if (!widgets.length) {
+      toast.error(
+        page.content.widgets.length
+          ? 'Make at least one widget visible before publishing.'
+          : 'Add at least one widget before publishing.',
+      )
       return
     }
     if (!page.title.trim()) {
       toast.error('Give your page a title before publishing.')
       return
     }
-    const invalid = page.content.widgets.find(
-      (item) => Object.keys(validateWidget(item)).length > 0,
-    )
+    const invalid = widgets.find((item) => Object.keys(validateWidget(item)).length > 0)
     if (invalid) {
       toast.error('Check the highlighted fields in your widget before publishing.')
       setSelected(invalid.id)
@@ -419,13 +462,11 @@ export default function WidgetStudio({ userId, email, onExit, signOutPending }: 
   }
   async function publish() {
     if (!page || busy) return
-    const revision = draftRevision.current
     setPendingAction('publish')
     try {
       await savePage(page, userId, pendingImages)
       updatePageParam(page.id)
       setPages(await listPages())
-      if (revision === draftRevision.current) setDirty(false)
       const publishedAt = await publishPage(page, userId)
       setPublication({ id: page.id, date: publishedAt })
       try {
@@ -442,7 +483,7 @@ export default function WidgetStudio({ userId, email, onExit, signOutPending }: 
         toast.success('Page published', { description: 'Anyone with the link can view it.' })
       } catch {
         toast.warning('Page published', {
-          description: 'Unused images could not be removed. Save again to retry.',
+          description: 'Unused images could not be removed.',
         })
       }
     } catch (failure) {
@@ -473,7 +514,7 @@ export default function WidgetStudio({ userId, email, onExit, signOutPending }: 
         toast.success('Page unpublished')
       } catch {
         toast.warning('Page unpublished', {
-          description: 'Unused images could not be removed. Save again to retry.',
+          description: 'Unused images could not be removed.',
         })
       }
     } catch (failure) {
@@ -527,7 +568,7 @@ export default function WidgetStudio({ userId, email, onExit, signOutPending }: 
     if (confirmation.kind === 'delete-page' && !(await removePage())) return
     if (confirmation.kind === 'reset' && page && savedPage) {
       setWidgets(restoreWidgetPositions(page.content.widgets, savedPage.content.widgets))
-      toast.success('Layout restored', { description: 'Save the draft to keep the restored positions.' })
+      toast.success('Layout restored')
     }
     if (confirmation.kind === 'reset-widget' && page && savedPage) {
       const saved = savedPage.content.widgets.find((item) => item.id === confirmation.id)
@@ -572,14 +613,14 @@ export default function WidgetStudio({ userId, email, onExit, signOutPending }: 
             ? {
                 title: 'Reset widget positions?',
                 description:
-                  'Restore positions and sizes from the last saved draft. Widget content and newly added widgets will be kept.',
+                  'Restore unlocked widgets to their last saved positions and sizes. Locked widgets stay in place.',
                 action: 'Reset positions',
                 destructive: false,
               }
             : confirmation?.kind === 'reset-widget'
               ? {
                   title: 'Reset this widget?',
-                  description: `Restore “${confirmation.title || 'Untitled widget'}” to its last saved content and position. Nearby widgets may move if needed.`,
+                  description: `Restore the last saved settings for “${confirmation.title || 'Untitled widget'}”. Locked positions stay in place.`,
                   action: 'Reset widget',
                   destructive: false,
                 }
@@ -612,10 +653,6 @@ export default function WidgetStudio({ userId, email, onExit, signOutPending }: 
           </div>
           <div>
             {email && <span className="ws-email">{email}</span>}
-            <span className="ws-status">
-              <i />
-              {dirty ? 'Unsaved changes' : 'All changes saved'}
-            </span>
             <Button
               variant="ghost"
               className="ws-top-signout min-h-0"
@@ -645,7 +682,7 @@ export default function WidgetStudio({ userId, email, onExit, signOutPending }: 
                 variant="outline"
                 className="ws-save-draft border-slate-200 px-3 text-slate-600 hover:bg-slate-100 hover:text-slate-900"
                 onClick={() => void save()}
-                disabled={busy || !page}
+                disabled={busy || !dirty}
                 loading={savingDraft}
               >
                 {!savingDraft && <Save size={15} aria-hidden="true" />}
@@ -670,13 +707,16 @@ export default function WidgetStudio({ userId, email, onExit, signOutPending }: 
                       className="ws-primary ws-actions-trigger aria-disabled:opacity-55"
                       aria-label="More page actions"
                       title="More page actions"
-                      disabled={!savedPage}
+                      disabled={!page}
                       aria-disabled={busy || undefined}
+                      loading={pendingAction === 'duplicate'}
                       onClick={(event) => {
                         if (busy) event.preventDefault()
                       }}
                     >
-                      <ChevronDown size={16} aria-hidden="true" />
+                      {pendingAction !== 'duplicate' && (
+                        <ChevronDown size={16} aria-hidden="true" />
+                      )}
                     </Button>
                   </Popover.Trigger>
                   <Popover.Portal>
@@ -684,13 +724,34 @@ export default function WidgetStudio({ userId, email, onExit, signOutPending }: 
                       aria-label="More page actions"
                       align="end"
                       sideOffset={6}
-                      className="z-50 min-w-44 rounded-lg border border-slate-200 bg-white p-1 shadow-lg"
+                      className="z-50 w-40 rounded-lg border border-slate-200 bg-white p-1 shadow-lg"
                       onCloseAutoFocus={(event) => {
                         if (confirmationReturnFocus.current === pageActionsTrigger.current) {
                           event.preventDefault()
                         }
                       }}
                     >
+                      <Popover.Close asChild>
+                        <Button
+                          variant="ghost"
+                          className="ws-page-action"
+                          onClick={() => {
+                            confirmationReturnFocus.current = pageActionsTrigger.current
+                            setPreviewOpen(true)
+                          }}
+                        >
+                          <Eye size={15} aria-hidden="true" /> Preview changes
+                        </Button>
+                      </Popover.Close>
+                      <Popover.Close asChild>
+                        <Button
+                          variant="ghost"
+                          className="ws-page-action"
+                          onClick={() => void duplicatePage()}
+                        >
+                          <Copy size={15} aria-hidden="true" /> Duplicate page
+                        </Button>
+                      </Popover.Close>
                       {published && (
                         <Popover.Close asChild>
                           <Button
@@ -705,9 +766,7 @@ export default function WidgetStudio({ userId, email, onExit, signOutPending }: 
                         </Popover.Close>
                       )}
                       {savedPage && (
-                        <div
-                          className={published ? 'mt-1 border-t border-slate-100 pt-1' : undefined}
-                        >
+                        <div className="mt-1 border-t border-slate-100 pt-1">
                           <Popover.Close asChild>
                             <Button
                               variant="ghost"
@@ -783,79 +842,85 @@ export default function WidgetStudio({ userId, email, onExit, signOutPending }: 
                     maxLength={100}
                   />
                 </label>
-                {savedPage && (
-                  <div className="ws-published">
-                    <Popover.Root>
-                      <Popover.Trigger asChild>
-                        <Button
-                          variant="ghost"
-                          className="ws-publish-badge"
-                          data-tone={needsRepublish ? 'pending' : published ? 'published' : 'draft'}
-                          aria-label={`${publicationLabel}, show page dates`}
-                        >
-                          {needsRepublish && <CircleAlert size={13} aria-hidden="true" />}
-                          {published && !needsRepublish && <Check size={13} aria-hidden="true" />}
-                          <span role="status">{publicationLabel}</span>
-                          <ChevronDown size={12} aria-hidden="true" />
-                        </Button>
-                      </Popover.Trigger>
-                      <Popover.Portal>
-                        <Popover.Content
-                          aria-label="Page dates"
-                          align="end"
-                          sideOffset={6}
-                          className="z-50 rounded-lg border border-slate-200 bg-white px-3 py-2 shadow-lg"
-                        >
-                          <dl className="ws-page-dates">
-                            <PageDate
-                              label="Created"
-                              value={savedPage.created_at}
-                              fallback="Unknown"
-                            />
-                            <PageDate
-                              label="Draft last saved"
-                              value={savedPage.updated_at}
-                              fallback="Unknown"
-                            />
-                            <PageDate
-                              label="Published"
-                              value={publishedAt}
-                              fallback={
-                                publishedStatusError
-                                  ? 'Unavailable'
-                                  : checkingPublication
-                                    ? 'Checking…'
-                                    : 'Not published'
-                              }
-                            />
-                          </dl>
-                        </Popover.Content>
-                      </Popover.Portal>
-                    </Popover.Root>
-                    {published && (
-                      <>
-                        <a
-                          className="ws-published-action"
-                          href={publicUrl}
-                          target="_blank"
-                          rel="noreferrer"
-                        >
-                          <ExternalLink size={14} />
-                          Open
-                        </a>
-                        <Button
-                          variant="ghost"
-                          className="ws-published-action"
-                          onClick={() => void copyLink()}
-                          loading={copying}
-                        >
-                          {!copying && <Copy size={14} />}
-                          {copying ? 'Copying…' : copied ? 'Copied' : 'Copy link'}
-                        </Button>
-                      </>
-                    )}
-                  </div>
-                )}
+                <div className="ws-publication">
+                  <span className="ws-status" role="status" data-dirty={dirty || undefined}>
+                    <i aria-hidden="true" />
+                    {dirty ? 'Unsaved changes' : 'All changes saved'}
+                  </span>
+                  {savedPage && (
+                    <div className="ws-published">
+                      <Popover.Root>
+                        <Popover.Trigger asChild>
+                          <Button
+                            variant="ghost"
+                            className="ws-publish-badge"
+                            data-tone={needsRepublish ? 'pending' : published ? 'published' : 'draft'}
+                            aria-label={`${publicationLabel}, show page dates`}
+                          >
+                            {needsRepublish && <CircleAlert size={13} aria-hidden="true" />}
+                            {published && !needsRepublish && <Check size={13} aria-hidden="true" />}
+                            <span role="status">{publicationLabel}</span>
+                            <ChevronDown size={12} aria-hidden="true" />
+                          </Button>
+                        </Popover.Trigger>
+                        <Popover.Portal>
+                          <Popover.Content
+                            aria-label="Page dates"
+                            align="end"
+                            sideOffset={6}
+                            className="z-50 rounded-lg border border-slate-200 bg-white px-3 py-2 shadow-lg"
+                          >
+                            <dl className="ws-page-dates">
+                              <PageDate
+                                label="Created"
+                                value={savedPage.created_at}
+                                fallback="Unknown"
+                              />
+                              <PageDate
+                                label="Draft last saved"
+                                value={savedPage.updated_at}
+                                fallback="Unknown"
+                              />
+                              <PageDate
+                                label="Published"
+                                value={publishedAt}
+                                fallback={
+                                  publishedStatusError
+                                    ? 'Unavailable'
+                                    : checkingPublication
+                                      ? 'Checking…'
+                                      : 'Not published'
+                                }
+                              />
+                            </dl>
+                          </Popover.Content>
+                        </Popover.Portal>
+                      </Popover.Root>
+                      {published && (
+                        <>
+                          <a
+                            className="ws-published-action"
+                            href={publicUrl}
+                            target="_blank"
+                            rel="noreferrer"
+                          >
+                            <ExternalLink size={14} />
+                            Open
+                          </a>
+                          <Button
+                            variant="ghost"
+                            className="ws-published-action"
+                            onClick={() => void copyLink()}
+                            loading={copying}
+                          >
+                            {!copying && <Copy size={14} />}
+                            {copying ? 'Copying…' : copied ? 'Copied' : 'Copy link'}
+                          </Button>
+                        </>
+                      )}
+                    </div>
+                  )}
+                </div>
               </div>
               <PendingWidgetImages.Provider value={pendingImages}>
                 <div
@@ -890,20 +955,33 @@ export default function WidgetStudio({ userId, email, onExit, signOutPending }: 
                         selected={selected}
                         scrollRequest={scrollRequest}
                         changedWidgets={changedWidgets}
-                        onReset={(id) =>
-                          openConfirmation({
-                            kind: 'reset-widget',
-                            id,
-                            title: page.content.widgets.find((item) => item.id === id)?.title || '',
-                          })
+                        onReset={(id, trigger) =>
+                          openConfirmation(
+                            {
+                              kind: 'reset-widget',
+                              id,
+                              title: page.content.widgets.find((item) => item.id === id)?.title || '',
+                            },
+                            trigger,
+                          )
                         }
                         onSelect={setSelected}
-                        onDelete={(id) =>
-                          openConfirmation({
-                            kind: 'remove',
-                            id,
-                            title: page.content.widgets.find((item) => item.id === id)?.title || '',
-                          })
+                        onToggleLock={(id) =>
+                          updateWidget(id, (current) => ({
+                            ...current,
+                            positionLocked: current.positionLocked ? undefined : true,
+                          }))
+                        }
+                        onDuplicate={duplicateWidget}
+                        onDelete={(id, trigger) =>
+                          openConfirmation(
+                            {
+                              kind: 'remove',
+                              id,
+                              title: page.content.widgets.find((item) => item.id === id)?.title || '',
+                            },
+                            trigger,
+                          )
                         }
                         onLayout={moveWidgets}
                       />
@@ -914,8 +992,8 @@ export default function WidgetStudio({ userId, email, onExit, signOutPending }: 
                         </div>
                         <h3>A blank canvas, full of possibility</h3>
                         <p>Add your first widget to start building your page.</p>
-                        <button className="ws-secondary" onClick={addWidget}>
-                          <Plus size={15} /> Add your first widget
+                        <button className="ws-add" onClick={addWidget}>
+                          <Plus size={16} /> Add your first widget
                         </button>
                       </div>
                     )}
@@ -1001,6 +1079,22 @@ export default function WidgetStudio({ userId, email, onExit, signOutPending }: 
           )}
         </div>
       </main>
+      {page && (
+        <PublishChangesDialog
+          key={page.id}
+          open={previewOpen}
+          page={page}
+          publishedAt={publishedAt}
+          checking={checkingPublication && Boolean(savedPage)}
+          statusError={Boolean(publishedStatusError)}
+          snapshot={hasMatchingSnapshot ? snapshot : undefined}
+          onClose={() => setPreviewOpen(false)}
+          restoreFocus={() => {
+            confirmationReturnFocus.current = null
+            pageActionsTrigger.current?.focus()
+          }}
+        />
+      )}
       <AlertDialog
         open={confirmation?.open ?? false}
         onOpenChange={(open) => {

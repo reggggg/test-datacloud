@@ -36,7 +36,12 @@ const widgetSchema = z
         context.addIssue({
           code: 'custom',
           path: ['source', 'label'],
-          message: widget.type === 'scatter' ? 'Choose an X-axis field.' : 'Choose a label field.',
+          message:
+            widget.type === 'kpi'
+              ? 'Choose a period field.'
+              : widget.type === 'scatter'
+                ? 'Choose an X-axis field.'
+                : 'Choose a label field.',
         })
       if (!widget.source.value)
         context.addIssue({

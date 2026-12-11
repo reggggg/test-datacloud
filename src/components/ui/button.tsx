@@ -11,12 +11,14 @@ const buttonVariants = cva(
         default: 'bg-[#c54d27] text-white hover:bg-[#a73d1c]',
         outline: 'border border-[#e5e0d5] bg-white text-[#36362e] hover:bg-[#f8f5ee]',
         ghost: 'text-[#65655c] hover:bg-[#f8f5ee]',
+        link: 'text-current underline-offset-4 hover:underline',
       },
       size: {
         default: 'min-h-10 px-4',
         icon: 'size-10',
       },
     },
+    compoundVariants: [{ variant: 'link', className: 'p-0' }],
     defaultVariants: { variant: 'default', size: 'default' },
   },
 )

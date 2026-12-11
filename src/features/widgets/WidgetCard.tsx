@@ -35,21 +35,36 @@ import type { JSONContent } from '@tiptap/react'
 import { safeUrl, type ChartPoint, type Widget } from './data'
 import { imageAttributes, textColor, widgetDocument } from './richText'
 import { WidgetImage } from './WidgetImage'
+import { createMetricFormatter } from './metricFormat'
 
 const colors = ['#5a67e8', '#3bb8a4', '#f1b668', '#e37d8e', '#82a8e8', '#ad89da']
-const chartMargin = { left: -25, top: 8, right: 6 }
+const chartMargin = { left: 0, top: 8, right: 6 }
 const chartTick = { fill: '#66748a', fontSize: 10 }
 const tooltipStyle = { border: '1px solid #e4e8f0', borderRadius: 8, fontSize: 12 }
-const lineValueFormat = new Intl.NumberFormat(undefined, { maximumFractionDigits: 2 })
+const formatNumber = createMetricFormatter()
 
 export const WidgetCard = memo(function WidgetCard({ widget }: { widget: Widget }) {
   const areaGradient = useId()
   const href = widget.ctaUrl ? safeUrl(widget.ctaUrl) : undefined
+  const title = widget.title || 'Untitled widget'
+  const points = useMemo(
+    () => (widget.type === 'line' ? averageLinePoints(widget.points) : widget.points),
+    [widget.points, widget.type],
+  )
+  const averaged = points.length < widget.points.length
+  const { formatValue, formatChange } = useMemo(
+    () => ({
+      formatValue: createMetricFormatter(widget.metricFormat, widget.metricCurrency),
+      formatChange: createMetricFormatter(widget.metricFormat, widget.metricCurrency, true),
+    }),
+    [widget.metricFormat, widget.metricCurrency],
+  )
+  const metricLabel = widget.metricLabel?.trim()
   return (
     <div className="ws-card-content">
       <div className="ws-card-body">
         <div className="ws-card-detail">
-          <h3>{widget.title || 'Untitled widget'}</h3>
+          <h3>{title}</h3>
           {widget.type === 'text' ? (
             <div className="ws-rich-text">{renderTextNode(widgetDocument(widget))}</div>
           ) : widget.text ? (
@@ -58,12 +73,21 @@ export const WidgetCard = memo(function WidgetCard({ widget }: { widget: Widget 
         </div>
         {widget.type !== 'text' && (
           <div className="ws-chart">
-            {widget.points.length ? (
-              <ResponsiveContainer width="100%" height="100%">
-                {renderChart(widget, areaGradient)}
-              </ResponsiveContainer>
+            {!points.length ? (
+              <div className="ws-chart-empty">
+                Choose a data source to preview {widget.type === 'kpi' ? 'your KPI' : 'your chart'}.
+              </div>
+            ) : widget.type === 'kpi' ? (
+              <KpiWidget
+                points={points}
+                formatValue={formatValue}
+                formatChange={formatChange}
+                label={metricLabel}
+              />
             ) : (
-              <div className="ws-chart-empty">Choose a data source to preview your chart.</div>
+              <ResponsiveContainer width="100%" height="100%">
+                {renderChart(widget.type, points, areaGradient, formatValue, metricLabel, averaged)}
+              </ResponsiveContainer>
             )}
           </div>
         )}
@@ -80,54 +104,127 @@ export const WidgetCard = memo(function WidgetCard({ widget }: { widget: Widget 
   )
 })
 
-function renderChart({ type, points }: Widget, areaGradient: string) {
+type FormatValue = (value: number) => string
+
+function displayValue(value: unknown, format: FormatValue) {
+  return typeof value === 'number' ? format(value) : String(value ?? '')
+}
+
+function KpiWidget({
+  points,
+  formatValue,
+  formatChange,
+  label,
+}: {
+  points: ChartPoint[]
+  formatValue: FormatValue
+  formatChange: FormatValue
+  label?: string
+}) {
+  const latest = points[points.length - 1]
+  const previous = points[points.length - 2]
+  return (
+    <div className="flex h-full flex-col gap-2">
+      <div className="text-xs font-medium break-words text-slate-500">
+        {label ? `${label} · ${latest.label}` : latest.label}
+      </div>
+      <strong className="text-3xl leading-none font-semibold break-words text-slate-900 tabular-nums">
+        {formatValue(latest.value)}
+      </strong>
+      {previous && (
+        <>
+          <div className="flex flex-wrap items-baseline gap-x-2 text-xs">
+            <span className="rounded bg-indigo-50 px-1.5 py-0.5 font-semibold text-indigo-700 tabular-nums">
+              {formatChange(latest.value - previous.value)}
+            </span>
+            <span className="break-words text-slate-500">vs. {previous.label}</span>
+          </div>
+          <div className="min-h-12 flex-1" aria-label="KPI trend">
+            <ResponsiveContainer width="100%" height="100%">
+              <LineChart data={points} margin={{ top: 5, right: 5, bottom: 5, left: 5 }}>
+                <XAxis hide dataKey="label" />
+                <YAxis hide domain={['auto', 'auto']} />
+                <Tooltip
+                  contentStyle={tooltipStyle}
+                  formatter={(value) => displayValue(value, formatValue)}
+                />
+                <Line
+                  dataKey="value"
+                  name={label || 'Value'}
+                  stroke="#636ee8"
+                  strokeWidth={2}
+                  dot={false}
+                />
+              </LineChart>
+            </ResponsiveContainer>
+          </div>
+        </>
+      )}
+    </div>
+  )
+}
+
+function averageLinePoints(points: ChartPoint[]): ChartPoint[] {
+  const groups = new Map<string, { total: number; count: number }>()
+  for (const { label, value } of points) {
+    const key = String(label)
+    const group = groups.get(key)
+    if (group) {
+      group.total += value
+      group.count += 1
+    } else {
+      groups.set(key, { total: value, count: 1 })
+    }
+  }
+  return Array.from(groups, ([label, { total, count }]) => ({ label, value: total / count }))
+}
+
+function renderChart(
+  type: Widget['type'],
+  points: ChartPoint[],
+  areaGradient: string,
+  formatValue: FormatValue,
+  label: string | undefined,
+  averaged: boolean,
+) {
+  const tooltipValue = (value: unknown) => displayValue(value, formatValue)
   switch (type) {
     case 'bar':
       return (
         <BarChart data={points} margin={chartMargin}>
           <CartesianGrid stroke="#eef1f6" vertical={false} />
           <XAxis dataKey="label" tick={{ fontSize: 10 }} tickLine={false} />
-          <YAxis tick={{ fontSize: 10 }} tickLine={false} />
-          <Tooltip />
-          <Bar dataKey="value" fill="#636ee8" radius={[5, 5, 0, 0]} />
+          <YAxis
+            width="auto"
+            tick={{ fontSize: 10 }}
+            tickLine={false}
+            tickFormatter={formatValue}
+          />
+          <Tooltip formatter={tooltipValue} />
+          <Bar dataKey="value" name={label || 'Value'} fill="#636ee8" radius={[5, 5, 0, 0]} />
         </BarChart>
       )
-    case 'line': {
-      const groups = new Map<string, { total: number; count: number }>()
-      for (const { label, value } of points) {
-        const key = String(label)
-        const group = groups.get(key)
-        if (group) {
-          group.total += value
-          group.count += 1
-        } else {
-          groups.set(key, { total: value, count: 1 })
-        }
-      }
-      const linePoints = Array.from(groups, ([label, { total, count }]) => ({
-        label,
-        value: total / count,
-      }))
+    case 'line':
       return (
-        <LineChart data={linePoints} margin={chartMargin}>
+        <LineChart data={points} margin={chartMargin}>
           <CartesianGrid stroke="#eef1f6" vertical={false} />
           <XAxis dataKey="label" tick={{ fontSize: 10 }} tickLine={false} />
-          <YAxis tick={{ fontSize: 10 }} tickLine={false} tickFormatter={lineValueFormat.format} />
-          <Tooltip
-            formatter={(value) =>
-              typeof value === 'number' ? lineValueFormat.format(value) : String(value ?? '')
-            }
+          <YAxis
+            width="auto"
+            tick={{ fontSize: 10 }}
+            tickLine={false}
+            tickFormatter={formatValue}
           />
+          <Tooltip formatter={tooltipValue} />
           <Line
             dataKey="value"
-            name={linePoints.length < points.length ? 'Average' : undefined}
+            name={averaged ? (label ? `Average ${label}` : 'Average') : label || 'Value'}
             stroke="#636ee8"
             strokeWidth={2}
             dot={{ r: 3 }}
           />
         </LineChart>
       )
-    }
     case 'area':
       return (
         <AreaChart data={points} margin={chartMargin}>
@@ -139,11 +236,18 @@ function renderChart({ type, points }: Widget, areaGradient: string) {
           </defs>
           <CartesianGrid stroke="#eef1f6" vertical={false} />
           <XAxis dataKey="label" tick={chartTick} tickLine={false} axisLine={false} />
-          <YAxis tick={chartTick} tickLine={false} axisLine={false} />
-          <Tooltip contentStyle={tooltipStyle} />
+          <YAxis
+            width="auto"
+            tick={chartTick}
+            tickLine={false}
+            axisLine={false}
+            tickFormatter={formatValue}
+          />
+          <Tooltip contentStyle={tooltipStyle} formatter={tooltipValue} />
           <Area
             type="monotone"
             dataKey="value"
+            name={label || 'Value'}
             stroke="#636ee8"
             strokeWidth={2}
             fill={`url(#${areaGradient})`}
@@ -159,14 +263,16 @@ function renderChart({ type, points }: Widget, areaGradient: string) {
               <Cell key={`${point.label}-${i}`} fill={colors[i % colors.length]} />
             ))}
           </Pie>
-          <Tooltip />
+          <Tooltip
+            formatter={(value, name) => [tooltipValue(value), label ? `${name} · ${label}` : name]}
+          />
         </PieChart>
       )
     case 'radial':
-      return <RadialWidgetChart points={points} />
+      return <RadialWidgetChart points={points} formatValue={formatValue} label={label} />
     case 'scatter':
       return (
-        <ScatterChart margin={{ left: -16, top: 10, right: 16, bottom: 4 }}>
+        <ScatterChart margin={{ left: 0, top: 10, right: 16, bottom: 4 }}>
           <CartesianGrid stroke="#eef1f6" strokeDasharray="3 3" />
           <XAxis
             type="number"
@@ -177,14 +283,22 @@ function renderChart({ type, points }: Widget, areaGradient: string) {
             tickLine={false}
           />
           <YAxis
+            width="auto"
             type="number"
             dataKey="value"
-            name="Y"
+            name={label || 'Y'}
             domain={['auto', 'auto']}
             tick={chartTick}
             tickLine={false}
+            tickFormatter={formatValue}
           />
-          <Tooltip contentStyle={tooltipStyle} cursor={{ strokeDasharray: '4 3' }} />
+          <Tooltip
+            contentStyle={tooltipStyle}
+            cursor={{ strokeDasharray: '4 3' }}
+            formatter={(value, _name, item) =>
+              displayValue(value, item.dataKey === 'label' ? formatNumber : formatValue)
+            }
+          />
           <Scatter data={points} fill="#636ee8" fillOpacity={0.8} stroke="#fff" />
         </ScatterChart>
       )
@@ -200,7 +314,15 @@ function tooltipOffset(pointer: number, chartSize: number, tooltipSize: number) 
     : Math.max(0, pointer - gap - tooltipSize)
 }
 
-function RadialWidgetChart({ points }: { points: ChartPoint[] }) {
+function RadialWidgetChart({
+  points,
+  formatValue,
+  label,
+}: {
+  points: ChartPoint[]
+  formatValue: FormatValue
+  label?: string
+}) {
   const [position, setPosition] = useState<{ x: number; y: number }>()
   const data = useMemo(
     () => points.map((point, index) => ({ ...point, fill: colors[index % colors.length] })),
@@ -246,7 +368,10 @@ function RadialWidgetChart({ points }: { points: ChartPoint[] }) {
             ? { transform: `translate(${position.x}px, ${position.y}px)` }
             : { left: '50%', top: '50%', transform: 'translate(-50%, -50%)' }
         }
-        formatter={(value, _name, item) => [value, String(item.payload?.label ?? 'Value')]}
+        formatter={(value, _name, item) => {
+          const name = String(item.payload?.label ?? 'Value')
+          return [displayValue(value, formatValue), label ? `${name} · ${label}` : name]
+        }}
       />
     </RadialBarChart>
   )

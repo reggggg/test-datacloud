@@ -2,8 +2,10 @@ import { lazy, Suspense, useEffect, useEffectEvent, useRef, useState } from 'rea
 import {
   BarChart3,
   ChartArea,
+  ChartNoAxesCombined,
   ChartScatter,
   CircleGauge,
+  EyeOff,
   FileText,
   LineChart,
   LocateFixed,
@@ -31,10 +33,27 @@ import {
 } from '../../components/ui/tooltip'
 import { errorMessage } from '../../lib/errors'
 import { LoadingStatus } from '../../components/LoadingStatus'
-import { ChartDataError, chartNumber, loadPoints, sourceRows, type Column, type Widget } from './data'
+import {
+  ChartDataError,
+  chartNumber,
+  loadPoints,
+  metricFormats,
+  numericColumnTypes,
+  periodOrder,
+  sourceRows,
+  type Column,
+  type Widget,
+} from './data'
 import { validateWidget, type WidgetErrors, type WidgetField } from './validation'
+import { metricCurrencies } from './metricFormat'
 
 const WidgetTextEditor = lazy(() => import('./WidgetTextEditor'))
+const formatLabels = {
+  number: 'Number',
+  compact: 'Compact number',
+  currency: 'Currency',
+  percent: 'Percentage',
+}
 
 const contentTypes = [
   { value: 'text', label: 'Text', icon: FileText },
@@ -44,16 +63,14 @@ const contentTypes = [
   { value: 'pie', label: 'Pie chart', icon: PieChart },
   { value: 'radial', label: 'Radial bar chart', icon: CircleGauge },
   { value: 'scatter', label: 'Scatter plot', icon: ChartScatter },
+  { value: 'kpi', label: 'KPI with sparkline', icon: ChartNoAxesCombined },
 ] as const
 
-const numericColumnTypes = [
-  'smallint',
-  'integer',
-  'bigint',
-  'decimal',
-  'numeric',
-  'real',
-  'double precision',
+const periodColumnTypes = [
+  ...numericColumnTypes,
+  'date',
+  'timestamp without time zone',
+  'timestamp with time zone',
 ]
 
 export function WidgetEditor({
@@ -83,9 +100,10 @@ export function WidgetEditor({
   onShowWidget: () => void
   onClose: () => void
 }) {
-  const [jsonFields, setJsonFields] = useState<{ all: string[]; numeric: string[] }>({
+  const [jsonFields, setJsonFields] = useState<{ all: string[]; numeric: string[]; period: string[] }>({
     all: [],
     numeric: [],
+    period: [],
   })
   const [touched, setTouched] = useState<Partial<Record<WidgetField, boolean>>>({})
   const [requestErrors, setRequestErrors] = useState<WidgetErrors>({})
@@ -123,7 +141,14 @@ export function WidgetEditor({
         .filter((column) => numericColumnTypes.includes(column.data_type))
         .map((column) => column.column_name)
   const isScatter = widget.type === 'scatter'
-  const fields = isScatter ? numericFields : allFields
+  const isKpi = widget.type === 'kpi'
+  const periodFields = widget.source.jsonColumn
+    ? jsonFields.period
+    : tableColumns
+        .filter((column) => periodColumnTypes.includes(column.data_type))
+        .map((column) => column.column_name)
+  const labelFields = isKpi ? periodFields : isScatter ? numericFields : allFields
+  const valueFields = isKpi || isScatter ? numericFields : allFields
   const showValidationTab = useEffectEvent(() => {
     const firstError =
       externalErrorField ||
@@ -143,7 +168,7 @@ export function WidgetEditor({
   const { table, jsonColumn } = widget.source
   useEffect(() => {
     let active = true
-    setJsonFields({ all: [], numeric: [] })
+    setJsonFields({ all: [], numeric: [], period: [] })
     if (!table || !jsonColumn) return
     sourceRows({ table, jsonColumn, label: '', value: '' })
       .then((rows) => {
@@ -154,6 +179,11 @@ export function WidgetEditor({
           numeric: [
             ...new Set(
               entries.filter(([, value]) => Number.isFinite(chartNumber(value))).map(([key]) => key),
+            ),
+          ],
+          period: [
+            ...new Set(
+              entries.filter(([, value]) => Number.isFinite(periodOrder(value))).map(([key]) => key),
             ),
           ],
         })
@@ -175,15 +205,16 @@ export function WidgetEditor({
     if (widget.type === type) return
     setRequestErrors({})
     const source = widget.source
+    const applicableLabels = type === 'kpi' ? periodFields : numericFields
     onChange({
       ...widget,
       type,
       points: [],
       source:
-        type === 'scatter'
+        type === 'scatter' || type === 'kpi'
           ? {
               ...source,
-              label: numericFields.includes(source.label) ? source.label : '',
+              label: applicableLabels.includes(source.label) ? source.label : '',
               value: numericFields.includes(source.value) ? source.value : '',
             }
           : source,
@@ -214,7 +245,7 @@ export function WidgetEditor({
   }
   return (
     <aside ref={editorRef} className="ws-editor" aria-label="Widget settings">
-      <div className="ws-editor-head">
+      <div className="ws-editor-head gap-2">
         <div>
           <span>WIDGET SETTINGS</span>
           <h2>{widget.title.trim() || 'Untitled widget'}</h2>
@@ -223,15 +254,39 @@ export function WidgetEditor({
             Show widget
           </Button>
         </div>
-        <Button
-          variant="ghost"
-          size="icon"
-          className="ws-icon"
-          onClick={onClose}
-          aria-label="Close widget settings"
-        >
-          <X size={17} />
-        </Button>
+        <div className="flex shrink-0 items-center gap-1.5">
+          <TooltipProvider delayDuration={150}>
+            <Tooltip>
+              <TooltipTrigger asChild>
+                <Button
+                  type="button"
+                  variant="ghost"
+                  className="ws-draft-only min-h-6 gap-1 rounded-md px-1.5 py-0 text-slate-500 aria-pressed:bg-yellow-100 aria-pressed:text-yellow-900"
+                  aria-pressed={Boolean(widget.draftOnly)}
+                  onClick={() =>
+                    onChange((current) => ({
+                      ...current,
+                      draftOnly: current.draftOnly ? undefined : true,
+                    }))
+                  }
+                >
+                  <EyeOff size={12} aria-hidden="true" />
+                  Draft only
+                </Button>
+              </TooltipTrigger>
+              <TooltipContent>Keep this widget in Studio when the page is published.</TooltipContent>
+            </Tooltip>
+          </TooltipProvider>
+          <Button
+            variant="ghost"
+            size="icon"
+            className="ws-icon"
+            onClick={onClose}
+            aria-label="Close widget settings"
+          >
+            <X size={17} />
+          </Button>
+        </div>
       </div>
       <div className="ws-editor-body">
         <Tabs value={tab} onValueChange={setTab}>
@@ -306,7 +361,7 @@ export function WidgetEditor({
               </Suspense>
             ) : (
               <>
-                <label htmlFor="ws-widget-body">Chart description</label>
+                <label htmlFor="ws-widget-body">{isKpi ? 'KPI description' : 'Chart description'}</label>
                 <Textarea
                   id="ws-widget-body"
                   value={widget.text}
@@ -319,6 +374,65 @@ export function WidgetEditor({
             )}
             {widget.type !== 'text' && (
               <div className="ws-source">
+                <div className="ws-section-title">METRIC DISPLAY</div>
+                <label htmlFor="ws-metric-format">
+                  {widget.type === 'scatter' ? 'Y-axis format' : 'Value format'}
+                </label>
+                <Select
+                  value={widget.metricFormat ?? 'number'}
+                  onValueChange={(value) => {
+                    const metricFormat = metricFormats.find((format) => format === value)
+                    if (metricFormat)
+                      onChange({
+                        ...widget,
+                        metricFormat: metricFormat === 'number' ? undefined : metricFormat,
+                      })
+                  }}
+                >
+                  <SelectTrigger id="ws-metric-format">
+                    <SelectValue />
+                  </SelectTrigger>
+                  <SelectContent className="ws-settings-select">
+                    {metricFormats.map((format) => (
+                      <SelectItem key={format} value={format}>
+                        {formatLabels[format]}
+                      </SelectItem>
+                    ))}
+                  </SelectContent>
+                </Select>
+                {widget.metricFormat === 'currency' && (
+                  <>
+                    <label htmlFor="ws-metric-currency">Currency</label>
+                    <Select
+                      value={widget.metricCurrency ?? 'USD'}
+                      onValueChange={(metricCurrency) => onChange({ ...widget, metricCurrency })}
+                    >
+                      <SelectTrigger id="ws-metric-currency">
+                        <SelectValue />
+                      </SelectTrigger>
+                      <SelectContent className="ws-settings-select">
+                        {metricCurrencies.map((currency) => (
+                          <SelectItem key={currency} value={currency}>
+                            {currency}
+                          </SelectItem>
+                        ))}
+                      </SelectContent>
+                    </Select>
+                  </>
+                )}
+                {widget.metricFormat === 'percent' && (
+                  <p className="ws-hint">A source value of 12 displays as 12%.</p>
+                )}
+                <label htmlFor="ws-metric-label">Metric label</label>
+                <Input
+                  id="ws-metric-label"
+                  value={widget.metricLabel ?? ''}
+                  maxLength={60}
+                  placeholder="Optional, e.g. Revenue"
+                  onChange={(event) =>
+                    onChange({ ...widget, metricLabel: event.target.value || undefined })
+                  }
+                />
                 <div className="ws-section-title">CHART DATA</div>
                 <label htmlFor="ws-source-table">Supabase table</label>
                 <Select
@@ -386,7 +500,7 @@ export function WidgetEditor({
                     </Select>
                     <FieldError id="ws-format-error" message={fieldError('jsonColumn')} />
                     <label htmlFor="ws-source-label">
-                      {isScatter ? 'X-axis field' : 'Label field'}
+                      {isKpi ? 'Period field' : isScatter ? 'X-axis field' : 'Label field'}
                     </label>
                     <Select
                       value={widget.source.label}
@@ -400,11 +514,17 @@ export function WidgetEditor({
                         aria-describedby={fieldError('label') ? 'ws-label-error' : undefined}
                       >
                         <SelectValue
-                          placeholder={isScatter ? 'Select numeric field' : 'Select field'}
+                          placeholder={
+                            isKpi
+                              ? 'Select date or number'
+                              : isScatter
+                                ? 'Select numeric field'
+                                : 'Select field'
+                          }
                         />
                       </SelectTrigger>
                       <SelectContent className="ws-settings-select">
-                        {fields.map((field) => (
+                        {labelFields.map((field) => (
                           <SelectItem key={field} value={field}>
                             {field}
                           </SelectItem>
@@ -429,7 +549,7 @@ export function WidgetEditor({
                         <SelectValue placeholder="Select numeric field" />
                       </SelectTrigger>
                       <SelectContent className="ws-settings-select">
-                        {fields.map((field) => (
+                        {valueFields.map((field) => (
                           <SelectItem key={field} value={field}>
                             {field}
                           </SelectItem>
@@ -443,10 +563,11 @@ export function WidgetEditor({
                       onClick={() => void preview()}
                       loading={loading}
                     >
-                      {loading ? 'Loading…' : 'Load chart preview'}
+                      {loading ? 'Loading…' : isKpi ? 'Load KPI preview' : 'Load chart preview'}
                     </Button>
                     <p className="ws-hint">
                       {widget.type === 'line' && 'Values with the same label are averaged. '}
+                      {isKpi && 'Repeated periods are averaged. '}
                       Uses up to 200 source rows. Publishing saves a snapshot of these values.
                     </p>
                   </>
