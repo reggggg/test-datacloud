@@ -23,6 +23,7 @@ type Drag = {
   layout: Layout
   proposed: Layout
   target: string | null
+  displacedId: string | null
   timer: ReturnType<typeof setTimeout> | null
 }
 
@@ -125,6 +126,7 @@ export function WidgetGrid({
       layout: initial,
       proposed: initial,
       target: null,
+      displacedId: null,
       timer: null,
     }
     setDragLayout(initial)
@@ -155,14 +157,19 @@ export function WidgetGrid({
     current.proposed = current.layout.map((position) =>
       position.i === current.id ? { ...position, x, y } : position,
     )
-    const collision = dragCollision({ ...item, x, y }, current.layout)
-    if (collision.target !== current.target) {
+    const position = { ...item, x, y }
+    const collision = dragCollision(position, current.layout)
+    const displaced = current.layout.find((entry) => entry.i === current.displacedId)
+    // A swap can move the other widget under the pointer. Wait until the dragged widget clears it.
+    if (displaced && !dragCollision(position, [displaced]).colliding) current.displacedId = null
+    const target = collision.target === current.displacedId ? null : collision.target
+    if (target !== current.target) {
       if (current.timer) clearTimeout(current.timer)
-      current.target = collision.target
-      current.timer = collision.target
+      current.target = target
+      current.timer = target
         ? setTimeout(() => {
-            if (drag.current !== current || !current.target) return
-            current.layout = moveOrSwap(
+            if (drag.current !== current || current.target !== target) return
+            const next = moveOrSwap(
               current.proposed,
               current.layout,
               current.id,
@@ -171,7 +178,10 @@ export function WidgetGrid({
             )
             current.timer = null
             current.target = null
-            setDragLayout(current.layout)
+            if (next === current.layout) return
+            current.layout = next
+            current.displacedId = target
+            setDragLayout(next)
           }, SWAP_DELAY)
         : null
     }

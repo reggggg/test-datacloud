@@ -21,7 +21,16 @@ import {
   YAxis,
 } from 'recharts'
 import { ArrowUpRight } from 'lucide-react'
-import { Fragment, memo, useId, useMemo, useState, type MouseEvent, type ReactNode } from 'react'
+import {
+  Fragment,
+  memo,
+  useId,
+  useMemo,
+  useState,
+  type CSSProperties,
+  type MouseEvent,
+  type ReactNode,
+} from 'react'
 import type { JSONContent } from '@tiptap/react'
 import { safeUrl, type ChartPoint, type Widget } from './data'
 import { imageAttributes, textColor, widgetDocument } from './richText'
@@ -31,6 +40,7 @@ const colors = ['#5a67e8', '#3bb8a4', '#f1b668', '#e37d8e', '#82a8e8', '#ad89da'
 const chartMargin = { left: -25, top: 8, right: 6 }
 const chartTick = { fill: '#66748a', fontSize: 10 }
 const tooltipStyle = { border: '1px solid #e4e8f0', borderRadius: 8, fontSize: 12 }
+const lineValueFormat = new Intl.NumberFormat(undefined, { maximumFractionDigits: 2 })
 
 export const WidgetCard = memo(function WidgetCard({ widget }: { widget: Widget }) {
   const areaGradient = useId()
@@ -82,16 +92,42 @@ function renderChart({ type, points }: Widget, areaGradient: string) {
           <Bar dataKey="value" fill="#636ee8" radius={[5, 5, 0, 0]} />
         </BarChart>
       )
-    case 'line':
+    case 'line': {
+      const groups = new Map<string, { total: number; count: number }>()
+      for (const { label, value } of points) {
+        const key = String(label)
+        const group = groups.get(key)
+        if (group) {
+          group.total += value
+          group.count += 1
+        } else {
+          groups.set(key, { total: value, count: 1 })
+        }
+      }
+      const linePoints = Array.from(groups, ([label, { total, count }]) => ({
+        label,
+        value: total / count,
+      }))
       return (
-        <LineChart data={points} margin={chartMargin}>
+        <LineChart data={linePoints} margin={chartMargin}>
           <CartesianGrid stroke="#eef1f6" vertical={false} />
           <XAxis dataKey="label" tick={{ fontSize: 10 }} tickLine={false} />
-          <YAxis tick={{ fontSize: 10 }} tickLine={false} />
-          <Tooltip />
-          <Line dataKey="value" stroke="#636ee8" strokeWidth={2} dot={{ r: 3 }} />
+          <YAxis tick={{ fontSize: 10 }} tickLine={false} tickFormatter={lineValueFormat.format} />
+          <Tooltip
+            formatter={(value) =>
+              typeof value === 'number' ? lineValueFormat.format(value) : String(value ?? '')
+            }
+          />
+          <Line
+            dataKey="value"
+            name={linePoints.length < points.length ? 'Average' : undefined}
+            stroke="#636ee8"
+            strokeWidth={2}
+            dot={{ r: 3 }}
+          />
         </LineChart>
       )
+    }
     case 'area':
       return (
         <AreaChart data={points} margin={chartMargin}>
@@ -234,13 +270,18 @@ function renderTextNode(node: JSONContent): ReactNode {
   const children = Array.isArray(node?.content)
     ? node.content.map((child, i) => <Fragment key={i}>{renderTextNode(child)}</Fragment>)
     : null
+  const alignment: unknown = node?.attrs?.textAlign
+  const style: CSSProperties | undefined =
+    alignment === 'left' || alignment === 'center' || alignment === 'right' || alignment === 'justify'
+      ? { textAlign: alignment }
+      : undefined
   switch (node?.type) {
     case 'doc':
       return children
     case 'paragraph':
-      return <p>{children}</p>
+      return <p style={style}>{children}</p>
     case 'heading':
-      return <h4>{children}</h4>
+      return <h4 style={style}>{children}</h4>
     case 'bulletList':
       return <ul>{children}</ul>
     case 'orderedList':

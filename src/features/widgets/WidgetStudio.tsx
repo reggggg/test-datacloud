@@ -536,7 +536,7 @@ export default function WidgetStudio({ userId, email, onExit, signOutPending }: 
         if (selected === saved.id) setEditorRevision((revision) => revision + 1)
         setWidgetRequestError(null)
         setValidationTarget(null)
-        toast.success('Widget restored', { description: 'Save the draft to keep this change.' })
+        toast.success('Widget restored')
       }
     }
     if (confirmation.kind === 'remove' && page) {

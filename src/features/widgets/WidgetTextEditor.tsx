@@ -7,9 +7,22 @@ import {
   useEditorState,
 } from '@tiptap/react'
 import StarterKit from '@tiptap/starter-kit'
+import TextAlign from '@tiptap/extension-text-align'
 import { Color, TextStyle } from '@tiptap/extension-text-style'
 import * as Popover from '@radix-ui/react-popover'
-import { Bold, Heading, ImagePlus, Italic, List, ListOrdered, Palette } from 'lucide-react'
+import {
+  Bold,
+  Heading,
+  ImagePlus,
+  Italic,
+  List,
+  ListOrdered,
+  Palette,
+  TextAlignCenter,
+  TextAlignEnd,
+  TextAlignJustify,
+  TextAlignStart,
+} from 'lucide-react'
 import { Button } from '../../components/ui/button'
 import { Input } from '../../components/ui/input'
 import { errorMessage } from '../../lib/errors'
@@ -91,6 +104,13 @@ const ImageBlock = Node.create({
   },
 })
 
+const alignmentOptions = [
+  { value: 'left', label: 'Align left', icon: TextAlignStart },
+  { value: 'center', label: 'Align center', icon: TextAlignCenter },
+  { value: 'right', label: 'Align right', icon: TextAlignEnd },
+  { value: 'justify', label: 'Justify text', icon: TextAlignJustify },
+]
+
 const extensions = [
   StarterKit.configure({
     blockquote: false,
@@ -104,6 +124,7 @@ const extensions = [
   }),
   TextStyle,
   Color,
+  TextAlign.configure({ types: ['heading', 'paragraph'], defaultAlignment: 'left' }),
   ImageBlock,
 ]
 
@@ -168,6 +189,7 @@ export default function WidgetTextEditor({
       bullets: editor?.isActive('bulletList'),
       numbers: editor?.isActive('orderedList'),
       color: textColor(editor?.getAttributes('textStyle').color),
+      alignments: alignmentOptions.map(({ value }) => editor?.isActive({ textAlign: value })),
     }),
   })
   const imageCount = imageReferences(widgetDocument(widget)).length
@@ -239,6 +261,12 @@ export default function WidgetTextEditor({
       active: active?.numbers,
       apply: () => editor?.chain().focus().toggleOrderedList().run(),
     },
+    ...alignmentOptions.map(({ value, label, icon }, index) => ({
+      label,
+      icon,
+      active: active?.alignments[index],
+      apply: () => editor?.chain().focus().setTextAlign(value).run(),
+    })),
   ]
 
   return (

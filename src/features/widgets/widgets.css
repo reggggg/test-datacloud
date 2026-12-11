@@ -139,8 +139,6 @@
 
 .ws-page-header h1 {
   margin: 7px 0 4px;
-  font-size: 31px;
-  letter-spacing: -0.055em;
 }
 
 .ws-page-header h1 span {
@@ -624,6 +622,10 @@
   color: inherit;
 }
 
+.ws-rich-text :is(p, h4)[style*='text-align: justify'] {
+  white-space: break-spaces;
+}
+
 .ws-rich-text .tiptap:focus-visible {
   outline: none;
 }
@@ -994,6 +996,12 @@
   }
 }
 
+@media (min-width: 726px) {
+  .ws-app .psy-sidebar[data-collapsed] {
+    width: 64px;
+  }
+}
+
 @media (max-width: 725px) {
   .ws-app {
     flex-direction: column;
@@ -1050,9 +1058,5 @@
   .ws-title-field input,
   .ws-page-picker [role='combobox'] {
     width: 160px;
-  }
-
-  .ws-page-header h1 {
-    font-size: 26px;
   }
 }

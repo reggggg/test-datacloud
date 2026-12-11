@@ -446,6 +446,7 @@ export function WidgetEditor({
                       {loading ? 'Loading…' : 'Load chart preview'}
                     </Button>
                     <p className="ws-hint">
+                      {widget.type === 'line' && 'Values with the same label are averaged. '}
                       Uses up to 200 source rows. Publishing saves a snapshot of these values.
                     </p>
                   </>
