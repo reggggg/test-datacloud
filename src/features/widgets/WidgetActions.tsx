@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
 import * as Popover from '@radix-ui/react-popover'
-import { Copy, Ellipsis, LoaderCircle, Maximize, RotateCcw, Table2, Trash2 } from 'lucide-react'
+import { Copy, Ellipsis, EllipsisVertical, LoaderCircle, Maximize, RotateCcw, Table2, Trash2 } from 'lucide-react'
 import { toast } from 'sonner'
 import { Button } from '../../components/ui/button'
 import { Dialog, DialogContent, DialogDescription, DialogTitle } from '../../components/ui/dialog'
@@ -12,11 +12,13 @@ type DataDialog = typeof import('./WidgetDataTable').default
 
 export function WidgetActions({
   widget,
+  fullscreenOnly = false,
   onDuplicate,
   onDelete,
   onReset,
 }: {
   widget: Widget
+  fullscreenOnly?: boolean
   onDuplicate?: () => void
   onDelete?: (trigger: HTMLButtonElement | null) => void
   onReset?: (trigger: HTMLButtonElement | null) => void
@@ -28,6 +30,7 @@ export function WidgetActions({
   const movingFocus = useRef(false)
   const request = useRef<AbortController | null>(null)
   const title = widget.title.trim() || 'Untitled widget'
+  const MenuIcon = fullscreenOnly ? EllipsisVertical : Ellipsis
 
   useEffect(() => () => {
     request.current?.abort()
@@ -73,7 +76,7 @@ export function WidgetActions({
             {loading ? (
               <LoaderCircle size={16} className="loading-spinner" aria-hidden="true" />
             ) : (
-              <Ellipsis size={17} aria-hidden="true" />
+              <MenuIcon size={17} aria-hidden="true" />
             )}
           </Button>
         </Popover.Trigger>
@@ -100,7 +103,7 @@ export function WidgetActions({
                 <Maximize size={15} aria-hidden="true" /> Full screen
               </Button>
             </Popover.Close>
-            {widget.type !== 'text' && widget.source.table && (
+            {!fullscreenOnly && widget.type !== 'text' && widget.source.table && (
               <Popover.Close asChild>
                 <Button
                   variant="ghost"
@@ -112,14 +115,14 @@ export function WidgetActions({
                 </Button>
               </Popover.Close>
             )}
-            {onDuplicate && (
+            {!fullscreenOnly && onDuplicate && (
               <Popover.Close asChild>
                 <Button variant="ghost" className="ws-page-action" onClick={onDuplicate}>
                   <Copy size={15} aria-hidden="true" /> Duplicate
                 </Button>
               </Popover.Close>
             )}
-            {onReset && (
+            {!fullscreenOnly && onReset && (
               <Popover.Close asChild>
                 <Button
                   variant="ghost"
@@ -133,7 +136,7 @@ export function WidgetActions({
                 </Button>
               </Popover.Close>
             )}
-            {onDelete && (
+            {!fullscreenOnly && onDelete && (
               <div className="mt-1 border-t border-slate-100 pt-1">
                 <Popover.Close asChild>
                   <Button

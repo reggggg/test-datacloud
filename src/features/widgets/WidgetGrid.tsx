@@ -430,7 +430,10 @@ export function WidgetGrid({
                     </div>
                   </div>
                 )}
-                <WidgetCard widget={widget} />
+                <WidgetCard
+                  widget={widget}
+                  actions={!editing && <WidgetActions widget={widget} fullscreenOnly />}
+                />
               </motion.div>
             </div>
           ))}

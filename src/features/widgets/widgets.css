@@ -679,7 +679,7 @@
 .ws-chart {
   min-height: 90px;
   flex: 1;
-  margin-top: 8px;
+  margin-top: 16px;
 }
 
 .ws-chart-empty {

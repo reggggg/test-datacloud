@@ -43,7 +43,13 @@ const chartTick = { fill: '#66748a', fontSize: 10 }
 const tooltipStyle = { border: '1px solid #e4e8f0', borderRadius: 8, fontSize: 12 }
 const formatNumber = createMetricFormatter()
 
-export const WidgetCard = memo(function WidgetCard({ widget }: { widget: Widget }) {
+export const WidgetCard = memo(function WidgetCard({
+  widget,
+  actions,
+}: {
+  widget: Widget
+  actions?: ReactNode
+}) {
   const areaGradient = useId()
   const href = widget.ctaUrl ? safeUrl(widget.ctaUrl) : undefined
   const title = widget.title || 'Untitled widget'
@@ -63,8 +69,9 @@ export const WidgetCard = memo(function WidgetCard({ widget }: { widget: Widget 
   return (
     <div className="ws-card-content">
       <div className="ws-card-body">
-        <div className="ws-card-detail">
-          <h3>{title}</h3>
+        <div className={actions ? 'ws-card-detail relative' : 'ws-card-detail'}>
+          <h3 className={actions ? 'pe-9 break-words' : undefined}>{title}</h3>
+          {actions && <div className="absolute -top-1 end-0">{actions}</div>}
           {widget.type === 'text' ? (
             <div className="ws-rich-text">{renderTextNode(widgetDocument(widget))}</div>
           ) : widget.text ? (
